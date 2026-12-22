@@ -1,0 +1,14 @@
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+config.properties
+launcher/out/
+companion/build/
+__pycache__/
+.DS_Store
+.idea/
+local.properties

@@ -1,0 +1,212 @@
+package app.winstonpub.tv;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.KeyEvent;
+import android.view.View;
+import android.widget.*;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+public class ButtonMapperActivity extends SettingsPageActivity {
+    private boolean capturing;
+    private String captured;
+    private String captureLabel = "";
+    private String pendingLabel = "";
+    private String pendingId = "";
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private JSONObject maps;
+    private static final String[] GESTURES = {"Одинарное нажатие", "Двойное нажатие", "Долгое нажатие"};
+    private static final String[] FIELDS = {"single", "double", "long"};
+    private static final String[] ACTIONS = {"Ничего", "Открыть приложение", "Домой", "Назад", "Недавние приложения",
+            "Настройки Android", "Громче", "Тише", "Без звука", "Воспроизведение / пауза", "Следующий трек", "Предыдущий трек"};
+    private static final String[] IDS = {"none", "app", "home", "back", "recents", "settings", "up", "down", "mute", "play", "next", "previous"};
+    @Override public void onCreate(Bundle b) { super.onCreate(b); render(); }
+    @Override protected void onResume() { super.onResume(); if (!capturing) render(); }
+    @Override protected void onPause() {
+        super.onPause();
+        if (capturing) endCapture();
+    }
+    private boolean enabled() {
+        android.view.accessibility.AccessibilityManager am = (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        if (am == null) return false;
+        for (android.accessibilityservice.AccessibilityServiceInfo info : am.getEnabledAccessibilityServiceList(-1))
+            if (info.getId().contains(getPackageName()) && info.getId().contains("RemoteKeyService")) return true;
+        return false;
+    }
+    private boolean configured() {
+        String services = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (services == null) return false;
+        android.content.ComponentName target = new android.content.ComponentName(this, RemoteKeyService.class);
+        for (String service : services.split(":")) {
+            if (target.equals(android.content.ComponentName.unflattenFromString(service))) return true;
+        }
+        return false;
+    }
+    private void button(String text, Runnable click) {
+        TextView b=new TextView(this); b.setText(text); b.setTextSize(20); b.setTextColor(0xfff4f8fa);
+        b.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+        b.setPadding(dp(20),0,dp(20),0); settingsRow(b,text);
+        b.setOnClickListener(v -> click.run());
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(56)); lp.bottomMargin=dp(8);
+        layout.addView(b,lp);
+    }
+    private int dp(int n) { return SettingsWidgets.dp(this,n); }
+    private void section(String text) {
+        TextView t=new TextView(this); t.setText(text); t.setTextSize(17);
+        t.setTextColor(Accent.EDGE[Prefs.accent()]); t.setPadding(0,dp(18),0,dp(8)); layout.addView(t);
+    }
+    private void render() {
+        maps=ButtonMap.read(this);
+        settingsPage("Кнопки пульта","Назначение кнопок телевизионного пульта");
+        TextView status=new TextView(this);
+        status.setText(enabled()?"Служба специальных возможностей включена"
+                :configured()?"Разрешение сохранено, Android ещё не подключил службу"
+                :"Служба специальных возможностей выключена в Android");
+        status.setTextSize(17); status.setTextColor(0xffb5c5ce); status.setPadding(0,dp(6),0,dp(10)); layout.addView(status);
+        if (!enabled()) {
+            section("Доступ к пульту");
+            button("Открыть специальные возможности", () -> openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            if (Build.VERSION.SDK_INT>=33) {
+                TextView help=new TextView(this);
+                help.setText("Если Android блокирует службу, откройте информацию о WPTV и разрешите ограниченные настройки, если пункт доступен.");
+                help.setTextSize(16); help.setTextColor(0xffb5c5ce); layout.addView(help);
+                button("Информация о WPTV",()->openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
+            }
+            button("Проверить состояние службы",this::render);
+        }
+        section("Добавить назначение");
+        button("Кнопка приложения",this::chooseBrandedButton);
+        button("Другая кнопка",()->capture(""));
+        section("Назначенные кнопки");
+        List<String> keys=new ArrayList<>(); maps.keys().forEachRemaining(keys::add); Collections.sort(keys);
+        for(String id:keys) button(name(id),()->edit(id));
+        if(keys.isEmpty()) {
+            TextView hint=new TextView(this); hint.setText("Пока нет назначений. Добавьте кнопку и нажмите её на пульте.");
+            hint.setTextColor(0xffb5c5ce); hint.setTextSize(17); layout.addView(hint);
+        } else button("Сбросить все назначения",()->new AlertDialog.Builder(this).setTitle("Сбросить назначения?")
+                .setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{ ButtonMap.save(this,new JSONObject()); render(); }).show());
+        TextView note=new TextView(this);
+        note.setText("Некоторые системные кнопки телевизор не передаёт приложениям.");
+        note.setTextColor(0xffb5c5ce); note.setTextSize(15); note.setPadding(0,dp(16),0,0); layout.addView(note);
+    }
+    private void openSettings(Intent intent) {
+        try { startActivity(intent); }
+        catch (RuntimeException e) {
+            Toast.makeText(this, "Откройте этот раздел в системных настройках телевизора", Toast.LENGTH_LONG).show();
+        }
+    }
+    private String name(String id) {
+        JSONObject entry = maps == null ? null : maps.optJSONObject(id);
+        String label = entry == null ? "" : entry.optString("label", "");
+        if (label.isEmpty() && id.equals(pendingId)) label = pendingLabel;
+        if (!label.isEmpty()) return label;
+        try {
+            String[] parts = id.split(":"); return ButtonMap.keyName(Integer.parseInt(parts[0])) + "  ·  " + id;
+        } catch (Exception e) { return id; }
+    }
+    private void chooseBrandedButton() {
+        String[] labels = {"Netflix", "Prime Video", "YouTube", "Disney+", "Кинопоиск", "VK Видео", "Okko", "Wink", "IVI", "Другая кнопка приложения"};
+        new AlertDialog.Builder(this).setTitle("Как подписана кнопка пульта")
+                .setItems(labels, (d, index) -> capture(labels[index]))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void capture(String label) {
+        if (!enabled()) {
+            Toast.makeText(this, "Сначала включите специальные возможности WPTV", Toast.LENGTH_LONG).show();
+            return;
+        }
+        captureLabel = label;
+        capturing = true; captured = null; ButtonMap.capture(this, true);
+        TextView prompt = new TextView(this);
+        prompt.setTextSize(26);
+        prompt.setGravity(android.view.Gravity.CENTER);
+        prompt.setText((label.isEmpty() ? "Нажмите кнопку пульта" : "Нажмите кнопку " + label) + "\n\nНазад отменяет захват");
+        setContentView(prompt);
+        handler.post(pollCaptured);
+    }
+    private final Runnable pollCaptured = new Runnable() {
+        @Override public void run() {
+            if (!capturing) return;
+            String id = ButtonMap.captured(ButtonMapperActivity.this);
+            if (id != null) finishCapture(id);
+            else handler.postDelayed(this, 100);
+        }
+    };
+    private void finishCapture(String id) {
+        pendingId = id;
+        pendingLabel = captureLabel;
+        endCapture();
+        render();
+        edit(id);
+    }
+    private void endCapture() {
+        capturing = false; captured = null;
+        handler.removeCallbacks(pollCaptured);
+        ButtonMap.capture(this, false);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (!capturing) return super.dispatchKeyEvent(e);
+        if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) { endCapture(); render(); return true; }
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) captured = ButtonMap.id(e);
+        if (e.getAction() == KeyEvent.ACTION_UP && captured != null) {
+            String id = captured;
+            finishCapture(id);
+        }
+        return true;
+    }
+    private void edit(String id) {
+        JSONObject item = maps.optJSONObject(id);
+        String[] choices = new String[4];
+        for (int i = 0; i < 3; i++) choices[i] = GESTURES[i] + " — " + actionName(item == null ? "" : item.optString(FIELDS[i], ""));
+        choices[3] = "Удалить назначение";
+        new AlertDialog.Builder(this).setTitle(name(id)).setItems(choices, (d, at) -> {
+            if (at == 3) { maps.remove(id); ButtonMap.save(this, maps); render(); return; }
+            chooseAction(id, at);
+        }).setNegativeButton("Готово", (d,w) -> render()).show();
+    }
+    private String actionName(String action) {
+        if (action.startsWith("app:")) {
+            try { return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(action.substring(4), 0)).toString(); }
+            catch (Exception e) { return action.substring(4); }
+        }
+        for (int i=0;i<IDS.length;i++) if (IDS[i].equals(action)) return ACTIONS[i];
+        return "Ничего";
+    }
+    private void chooseAction(String id, int field) {
+        new AlertDialog.Builder(this).setTitle(GESTURES[field]).setItems(ACTIONS, (d, at) -> {
+            if (IDS[at].equals("app")) chooseApp(id, field);
+            else save(id, field, IDS[at]);
+        }).setNegativeButton("Назад", (d,w) -> edit(id)).show();
+    }
+    private void chooseApp(String id, int field) {
+        List<String[]> apps = HomeApps.launchable(this);
+        Collections.sort(apps, (a,b) -> a[1].compareToIgnoreCase(b[1]));
+        String[] labels = new String[apps.size()];
+        for (int i=0;i<apps.size();i++) labels[i] = apps.get(i)[1];
+        new AlertDialog.Builder(this).setTitle("Выберите приложение").setItems(labels, (d, at) -> save(id, field, "app:" + apps.get(at)[0]))
+                .setNegativeButton("Назад", (d,w) -> chooseAction(id, field)).show();
+    }
+    private void save(String id, int field, String action) {
+        try {
+            JSONObject item = maps.optJSONObject(id);
+            if (item == null) item = new JSONObject();
+            if (id.equals(pendingId) && !pendingLabel.isEmpty()) item.put("label", pendingLabel);
+            item.put(FIELDS[field], action);
+            // An empty mapping leaves the button to Android.
+            if (item.optString("single").isEmpty() && item.optString("double").isEmpty() && item.optString("long").isEmpty()) maps.remove(id);
+            else maps.put(id, item);
+            ButtonMap.save(this, maps);
+        } catch (Exception e) { Toast.makeText(this, "Не удалось сохранить", Toast.LENGTH_SHORT).show(); }
+        render();
+        edit(id);
+    }
+}

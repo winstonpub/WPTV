@@ -1,0 +1,28 @@
+name: Build Android apps
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - run: |
+          python3 tools/configure-releases.py "$GITHUB_REPOSITORY"
+          bash launcher/build.sh --generic
+          bash companion/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: development-apks
+          path: |
+            launcher/WPTV.apk
+            companion/WPTVCompanion.apk

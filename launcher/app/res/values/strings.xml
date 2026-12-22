@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WPTV</string>
+    <string name="remote_key_service">Lets WPTV assign remote button actions, including opening apps, navigation, and playback controls. On Fire TV it also identifies the foreground app to restore the home screen. Window content is not read.</string>
+</resources>

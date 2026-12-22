@@ -1,0 +1,48 @@
+name: Publish signed release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Check release version
+        run: |
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          ns = '{http://schemas.android.com/apk/res/android}'
+          tag = os.environ['GITHUB_REF_NAME']
+          versions = [ET.parse(p).getroot().get(ns+'versionName') for p in
+                      ['launcher/app/AndroidManifest.xml','companion/app/AndroidManifest.xml']]
+          if tag != 'v'+versions[0] or len(set(versions)) != 1:
+              raise SystemExit('Tag and app versions must match')
+          PY
+      - name: Build signed APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.WPTV_KEYSTORE_BASE64 }}
+          WPTV_KEYSTORE_PASS: ${{ secrets.WPTV_KEYSTORE_PASS }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE_BASE64" && test -n "$WPTV_KEYSTORE_PASS"
+          export WPTV_KEYSTORE="$RUNNER_TEMP/wptv-release.keystore"
+          trap 'rm -f "$WPTV_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$WPTV_KEYSTORE"
+          python3 tools/configure-releases.py "$GITHUB_REPOSITORY"
+          bash launcher/build.sh --generic
+          bash companion/build.sh
+      - name: Publish APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" launcher/WPTV.apk companion/WPTVCompanion.apk --title "$GITHUB_REF_NAME" --generate-notes
