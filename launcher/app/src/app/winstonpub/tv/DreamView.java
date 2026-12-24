@@ -54,9 +54,9 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     private static final float DATE_BASE = 92, CLOCK_TOP = 120, CLOCK_SIZE = 200, QUOTES_GAP = 52;
     private static final double DRIFT_PERIOD_S = 600;
     // The high and low and the stale prices line, made again only when they change (drawn on every frame).
-    private String range = "", staleLine = "", staleFor = "";
+    private String range = "";
     private HomeData.Weather rangeWeather;
-    private int rangeGeneration = -1, rangePrefs = -1, staleGeneration = -1;
+    private int rangeGeneration = -1, rangePrefs = -1;
 
     /** One photo on screen: the image, its motion (zooming in or out, toward a corner) and its caption. */
     private static final class Slide {
@@ -113,7 +113,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     private float k = 1;
     private long minute = -1;
     private String clock = "", date = "";
-    private Paint datePaint, clockPaint, weatherPaint, weatherDim, quotePaint, stalePaint;
+    private Paint datePaint, clockPaint, weatherPaint, weatherDim, quotePaint;
     private Paint cornerDate, cornerQuote, cornerStale, labelPaint, metaPaint, hintPaint;
     private TextPaint titlePaint;
 
@@ -227,8 +227,6 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         weatherPaint = Ui.numbers(Ui.medium, 30 * k, 0xC7FFFFFF);
         weatherDim = Ui.numbers(Ui.regular, 28 * k, 0x80FFFFFF);
         quotePaint = Ui.numbers(Ui.medium, 24 * k, 0x99FFFFFF);
-        stalePaint = Ui.text(Ui.regular, 20 * k, 0x59FFFFFF);
-        stalePaint.setTextAlign(Paint.Align.CENTER);
         // With photos: the corner (date, clock, prices) and the caption.
         cornerDate = Ui.numbers(Ui.semibold, 30 * k, 0xEBFFFFFF);
         cornerQuote = Ui.numbers(Ui.regular, 23 * k, 0xC7FFFFFF);
@@ -469,7 +467,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         if (settingsPreview && current == null && Prefs.saverBackground() != 1) {
             SettingsBackdrop.draw(canvas, w, h);
             drawInfo(canvas, true);
-            drawRates(canvas);
+            drawBottomPlaying(canvas);
             return;
         }
         float first = current == null ? 0 : settingsPreview ? 1 : fadeIn(up - firstAt, FIRST_MS);
@@ -490,7 +488,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
 
         if (settingsPreview) {
             drawInfo(canvas, true);
-            drawRates(canvas);
+            drawBottomPlaying(canvas);
         } else {
             if (chromeDirty) recordChrome();
             chrome.setAlpha(first);
@@ -573,7 +571,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         Canvas c = chrome.beginRecording(w, h);
         try {
             drawInfo(c, true);
-            drawRates(c);
+            drawBottomPlaying(c);
         } finally {
             chrome.endRecording();
         }
@@ -597,6 +595,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         float weatherWidth = showWeather ? icon + 12*k + weatherPaint.measureText(temp)
                 + 18*k + weatherDim.measureText(highLow) : 0;
         Rect ink = new Rect();
+
         clockPaint.getTextBounds(clock, 0, clock.length(), ink);
         float clockHeight = showClock ? ink.height() : 0;
         float dateHeight = showDate ? Ui.cap(datePaint) : 0;
@@ -733,7 +732,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
 
     private void drawContent(Canvas c) {
         drawInfo(c, false);
-        drawRates(c);
+        drawBottomPlaying(c);
     }
 
     /** Draw readable overlay text over both bright and dark photographs. */
@@ -775,53 +774,9 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         Symbols.draw(getContext(), c, symbol, x, y, size, color);
     }
 
-    private void contrastCoin(Canvas c, String coin, float x, float y, float cap, int color) {
-        int mode = Prefs.saverReadability();
-        if (mode == 1) {
-            Glyphs.coin(getContext(), c, coin, x, y + 2*k, cap, 0x66000000);
-            Glyphs.coin(getContext(), c, coin, x, y + 3*k, cap, 0x99000000);
-        } else if (mode >= 2) {
-            float d = (mode == 3 ? 3 : 1.6f) * k;
-            for (int i = 0; i < 8; i++) {
-                double angle = i * Math.PI / 4;
-                Glyphs.coin(getContext(), c, coin, x + d*(float)Math.cos(angle),
-                        y + d*(float)Math.sin(angle), cap, 0xCC000000);
-            }
-        }
-        Glyphs.coin(getContext(), c, coin, x, y, cap, color);
-    }
-
-    private void drawRates(Canvas c) {
-        float cx = w / 2f;
-        // Currency rates along the bottom edge.
-        float cap = Ui.cap(quotePaint), spacing = 56 * k, gap = 10 * k;
-        int[] coins = HomeData.active();
-        String[] values = new String[playingBottom != null || !Prefs.saverRates() ? 0 : HomeData.coinCount()];
-        float total = spacing * (values.length - 1);
-        if (playingBottom != null) {
-            float bars = NowPlaying.barsWidth(bottomCap) + bottomCap * 0.6f;
-            contrastText(c, playingBottom, cx - (bars + playingBottomWidth) / 2 + bars, h - 92 * k, quotePaint);
-        }
-        for (int i = 0; i < values.length; i++) {
-            values[i] = HomeData.price(data.prices[coins[i]]);
-            total += Glyphs.width(getContext(), HomeData.COINS[coins[i]], cap) + gap + quotePaint.measureText(values[i]);
-        }
-        float x = cx - total / 2, base = h - 92 * k;
-        for (int i = 0; i < values.length; i++) {
-            float gw = Glyphs.width(getContext(), HomeData.COINS[coins[i]], cap);
-            contrastCoin(c, HomeData.COINS[coins[i]], x + gw / 2, base - cap / 2, cap, 0x80FFFFFF);
-            x += gw + gap;
-            contrastText(c, values[i], x, base, quotePaint);
-            x += quotePaint.measureText(values[i]) + spacing;
-        }
-        String stale = HomeData.staleness(data.pricesAt, 5 * 60_000L);
-        if (!stale.isEmpty() && values.length > 0) {
-            if (!stale.equals(staleFor) || Ui.generation != staleGeneration) {
-                staleLine = Ui.trf("prices from {ago}", "ago", stale);
-                staleFor = stale;
-                staleGeneration = Ui.generation;
-            }
-            contrastText(c, staleLine, cx, base + 38 * k, stalePaint);
-        }
+    private void drawBottomPlaying(Canvas c) {
+        if (playingBottom == null) return;
+        float bars = NowPlaying.barsWidth(bottomCap) + bottomCap * 0.6f;
+        contrastText(c, playingBottom, w/2f-(bars+playingBottomWidth)/2+bars, h-92*k, quotePaint);
     }
 }

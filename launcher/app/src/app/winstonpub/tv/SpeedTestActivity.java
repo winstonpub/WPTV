@@ -16,7 +16,7 @@ import java.util.Locale;
 import java.util.Random;
 
 /** Bounded, user-initiated HTTPS throughput measurement. */
-public final class SpeedTestActivity extends Activity {
+public final class SpeedTestActivity extends SettingsPageActivity {
     private TextView result, status;
     private Button start;
     private volatile boolean cancelled;
@@ -26,19 +26,19 @@ public final class SpeedTestActivity extends Activity {
     }
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(1); root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setPadding(dp(56),dp(28),dp(56),dp(28)); root.setBackground(SettingsWidgets.background());
-        TextView title=label("Проверка скорости",30,Color.WHITE); title.setTypeface(Typeface.DEFAULT,Typeface.BOLD); root.addView(title);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setGravity(Gravity.CENTER_VERTICAL);
+        root.setPadding(dp(56),dp(28),dp(56),dp(28));root.setBackground(SettingsWidgets.background());
+        TextView title=label("Проверка скорости",30,Color.WHITE);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);root.addView(title);
         TextView note=label("Проверка соединения телевизора через Cloudflare. Расход до 14 МБ трафика.",17,0xffb5c5ce);
-        note.setPadding(0,dp(6),0,dp(20)); root.addView(note);
-        LinearLayout panel=new LinearLayout(this); panel.setOrientation(1); panel.setPadding(dp(24),dp(20),dp(24),dp(20));
-        panel.setBackground(SettingsWidgets.card(this,false)); root.addView(panel,new LinearLayout.LayoutParams(-1,-2));
-        result=label("↓ —     ↑ —     Задержка —",26,Accent.EDGE[Prefs.accent()]); panel.addView(result);
-        status=label("Готово к проверке",17,0xffb5c5ce); status.setPadding(0,dp(8),0,0); panel.addView(status);
-        start=new Button(this); start.setAllCaps(false); start.setText("Начать проверку"); start.setTextSize(20);
-        start.setTextColor(Color.WHITE); start.setBackgroundTintList(null); SettingsWidgets.focusable(start);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(260),dp(58)); lp.topMargin=dp(18);
-        root.addView(start,lp); setContentView(root);
+        note.setPadding(0,dp(6),0,dp(20));root.addView(note);
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(24),dp(20),dp(24),dp(20));
+        panel.setBackground(SettingsWidgets.card(this,false));root.addView(panel,new LinearLayout.LayoutParams(-1,-2));
+        result=label("↓ —     ↑ —     Задержка —",26,Accent.EDGE[Prefs.accent()]);panel.addView(result);
+        status=label("Готово к проверке",17,0xffb5c5ce);status.setPadding(0,dp(8),0,0);panel.addView(status);
+        start=new Button(this);start.setAllCaps(false);start.setText("Начать проверку");start.setTextSize(20);
+        start.setTextColor(Color.WHITE);start.setBackgroundTintList(null);SettingsWidgets.focusable(start);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(260),dp(58));lp.topMargin=dp(18);
+        root.addView(start,lp);setContentView(root);
         start.setOnClickListener(v->runTest()); start.requestFocus();
     }
     private HttpURLConnection open(String path) throws Exception {

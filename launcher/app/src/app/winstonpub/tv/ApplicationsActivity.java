@@ -17,7 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** TV-friendly catalog with explicit version checks and user-initiated installation. */
-public final class ApplicationsActivity extends Activity {
+public final class ApplicationsActivity extends SettingsPageActivity {
     private static final ExecutorService IO=Executors.newSingleThreadExecutor();
     private LinearLayout list;
     private boolean grid;
@@ -29,34 +29,65 @@ public final class ApplicationsActivity extends Activity {
     private AppCatalog.Release pendingRelease;
     private boolean waitingPermission, downloading;
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
-    private GradientDrawable box(boolean focus) {
-        GradientDrawable g=new GradientDrawable(); g.setCornerRadius(dp(14));
-        g.setColor(focus?0xff28566a:0xff243441);
-        if (focus) g.setStroke(dp(2),0xff71dbd1);
-        return g;
-    }
     private TextView label(String s,int size,int color) {
-        TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); return t;
+        TextView t=new TextView(this); t.setText(s); t.setTextSize(0,px(size)); t.setTextColor(color);
+        t.setTypeface(Ui.medium); return t;
+    }
+    private ImageView previewIcon;
+    private TextView previewName,previewDescription,previewStatus;
+    private final java.util.Map<String,android.graphics.Bitmap> icons=new java.util.HashMap<>();
+    private android.graphics.drawable.Drawable appIcon(AppCatalog.Entry e){
+        android.graphics.Bitmap bitmap=icons.get(e.pkg);
+        if(bitmap==null){
+            try(java.io.InputStream in=getAssets().open("store-icons/"+e.pkg+".img")){
+                bitmap=android.graphics.BitmapFactory.decodeStream(in);
+                if(bitmap!=null)icons.put(e.pkg,bitmap);
+            }catch(Exception ignored){}
+        }
+        if(bitmap!=null)return new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
+        try{return getPackageManager().getApplicationIcon(e.pkg);}
+        catch(Exception missing){return new StoreIcon(e.name,e.pkg);}
+    }
+    private void preview(AppCatalog.Entry e,boolean phone){
+        if(e==null || previewIcon==null || grid)return;
+        previewIcon.setImageDrawable(appIcon(e));
+        previewName.setText(phone?"LocalSend · телефон":e.name);
+        previewDescription.setText(phone?"Версия для телефона в Google Play":e.description);
+        PackageInfo installed=AppCatalog.installed(this,e);
+        previewStatus.setText(category(e)+"  ·  "+(phone?"QR-код":installed==null?"Не установлено":"Установлено "+installed.versionName));
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         grid=getIntent().getBooleanExtra("storeGrid",false);
-        LinearLayout root=new LinearLayout(this); root.setOrientation(1);
-        root.setPadding(dp(56),dp(28),dp(56),dp(20));
-        root.setBackground(new android.graphics.drawable.Drawable() {
-            public void draw(android.graphics.Canvas c) { SettingsBackdrop.draw(c,getBounds().width(),getBounds().height()); }
-            public void setAlpha(int a) {}
-            public void setColorFilter(android.graphics.ColorFilter f) {}
-            public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
-        });
-        TextView title=label(grid?"Магазин приложений WPTV":"Приложения",32,Color.WHITE); title.setTypeface(Typeface.DEFAULT,Typeface.BOLD); root.addView(title);
-        if (grid) title.setGravity(Gravity.CENTER);
-        TextView sub=label("Выберите приложение для проверки версии",17,0xffb5c5ce);
-        sub.setPadding(0,dp(4),0,dp(16)); root.addView(sub);
-        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(false); scroll.setClipToPadding(false);
-        list=new LinearLayout(this); list.setOrientation(1); scroll.addView(list);
-        if (grid) sub.setGravity(Gravity.CENTER);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
+        if(grid){
+            Ui.init(this);
+            LinearLayout root=new LinearLayout(this);root.setOrientation(1);
+            root.setBackground(SettingsWidgets.background());
+            root.setPadding(px(56),px(28),px(56),px(20));
+            TextView title=label("Магазин приложений WPTV",36,Color.WHITE);
+            title.setTypeface(Ui.displaySemibold);
+            title.setPadding(0,0,0,px(14));root.addView(title);
+            ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+            layout=new LinearLayout(this);layout.setOrientation(1);
+            layout.setClipToPadding(false);scroll.addView(layout);
+            root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            setContentView(root);list=layout;return;
+        }
+        settingsPage("Приложения","Выберите приложение");
+        pinPreviewCaption();
+        side.removeAllViews();
+        previewIcon=new ImageView(this);
+        previewIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        side.addView(previewIcon,new LinearLayout.LayoutParams(px(150),px(150)));
+        previewName=label(grid?"Магазин WPTV":"Приложения",36,Color.WHITE);
+        previewName.setTypeface(Ui.displaySemibold);previewName.setGravity(Gravity.CENTER);
+        previewName.setPadding(0,px(22),0,px(8));side.addView(previewName);
+        previewDescription=label("Выберите приложение",26,0xffb5c5ce);
+        previewDescription.setGravity(Gravity.CENTER);side.addView(previewDescription);
+        previewStatus=label("",22,0xff88939e);previewStatus.setGravity(Gravity.CENTER);
+        previewStatus.setPadding(0,px(12),0,0);side.addView(previewStatus);
+        previewIcon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        list=layout;
     }
     private void populate() {
         list.removeAllViews();
@@ -64,11 +95,14 @@ public final class ApplicationsActivity extends Activity {
         for (AppCatalog.Entry e:AppCatalog.ALL) {
             PackageInfo p=AppCatalog.installed(this,e);
             LinearLayout row=addRow(e.name,e.description+"  ·  "+(p==null?"Не установлено":"Установлено "+p.versionName));
+            row.setOnFocusChangeListener((v,f)->{styleTile(row,f);if(f)preview(e,false);});
             row.setOnClickListener(v -> detail(e));
         }
     }
     private String category(AppCatalog.Entry e) {
         switch (e.pkg) {
+            case "io.github.romanvht.byedpi": return "VPN";
+            case "ru.vk.store.tv": return "Магазины";
             case "cc.alcopa.tv": case "com.vk.tv": case "ru.rutube.app":
             case "org.smarttube.stable": case "com.fgl27.twitch": case "com.example.tiktokxsleppify": return "Видеосервисы";
             case "org.videolan.vlc": case "org.courville.nova": case "org.xbmc.kodi": return "Медиаплееры";
@@ -78,25 +112,30 @@ public final class ApplicationsActivity extends Activity {
             case "com.neilturner.aerialviews": case "com.klinker.android.dream": case "com.blackdream": return "Заставки";
             case "app.tiviate": case "app.opentv": case "nl.vanvrouwerff.iptv": return "IPTV";
             case "org.localsend.localsend_app": return "Передача файлов";
-            default: return "Система и магазины";
+            default: return "Система";
         }
     }
     private void populateStore() {
         LinearLayout filters=new LinearLayout(this);
-        list.addView(filters);
+        list.addView(filters,new LinearLayout.LayoutParams(-1,px(62)));
         String[] labels={"Все","Установленные","Обновления"};
         for(int i=0;i<labels.length;i++) {
             final int choice=i;
-            Button b=new Button(this); b.setText((storeFilter==i?"✓  ":"")+labels[i]); b.setAllCaps(false);
-            filters.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+            TextView b=label((storeFilter==i?"✓  ":"")+labels[i],26,storeFilter==i?Accent.EDGE[Prefs.accent()]:Color.WHITE);
+            b.setGravity(Gravity.CENTER);b.setSingleLine();b.setFocusable(true);
+            b.setBackground(SettingsWidgets.menuRow(this,false));
+            b.setOnFocusChangeListener((v,f)->v.setBackground(SettingsWidgets.menuRow(this,f)));
+            filters.addView(b,new LinearLayout.LayoutParams(0,-1,1));
             b.setOnClickListener(v->{storeFilter=choice; selected=-1; populate();
                 if(choice==2) checkUpdates();});
         }
         if(storeFilter==2) {
-            Button refresh=new Button(this); refresh.setText(checkingUpdates?"Проверяем…":"Проверить обновления");
-            refresh.setEnabled(!checkingUpdates); list.addView(refresh); refresh.setOnClickListener(v->checkUpdates());
+            TextView refresh=label(checkingUpdates?"Проверяем…":"Проверить обновления",26,Color.WHITE);
+            refresh.setGravity(Gravity.CENTER_VERTICAL);settingsRow(refresh,null);
+            refresh.setEnabled(!checkingUpdates); list.addView(refresh,menuParams());
+            refresh.setOnClickListener(v->checkUpdates());
         }
-        String[] groups={"Видеосервисы","Медиаплееры","IPTV","Игры и трансляция","Передача файлов","Файлы","Заставки","Система и магазины"};
+        String[] groups={"Видеосервисы","Медиаплееры","IPTV","Игры и трансляция","Передача файлов","Файлы","Файловые менеджеры","Заставки","VPN","Магазины","Система"};
         android.view.View current=null;
         for (String group:groups) {
             LinearLayout line=null;
@@ -107,25 +146,25 @@ public final class ApplicationsActivity extends Activity {
                 if(storeFilter==1 && AppCatalog.installed(this,e)==null) continue;
                 if(storeFilter==2 && !availableUpdates.contains(e.pkg)) continue;
                 if (count==0) {
-                    TextView heading=label(group,22,Accent.EDGE[Prefs.accent()]);
-                    heading.setPadding(dp(6),dp(15),0,dp(4)); heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+                    TextView heading=label(group,24,0xff9fb5c5);
+                    heading.setPadding(px(30),px(18),0,px(4)); heading.setTypeface(Ui.displaySemibold);
                     list.addView(heading);
                 }
-                if (count%4==0) {
-                    line=new LinearLayout(this); line.setWeightSum(4);
-                    list.addView(line,new LinearLayout.LayoutParams(-1,dp(132)));
+                if (count%3==0) {
+                    line=new LinearLayout(this); line.setWeightSum(3);
+                    list.addView(line,new LinearLayout.LayoutParams(-1,px(130)));
                 }
                 final int index=i;
                 LinearLayout tile=storeTile(e,false);
-                tile.setOnFocusChangeListener((v,focus)->{ styleTile(v,focus); if(focus) selected=index; });
+                tile.setOnFocusChangeListener((v,focus)->{ styleTile(v,focus); if(focus) {selected=index;preview(e,false);} });
                 tile.setOnClickListener(v->{ selected=index; detail(e); });
                 addStoreTile(line,tile);
                 if (selected==index) current=tile;
                 count++;
                 if (e.pkg.equals("org.localsend.localsend_app")) {
-                    if (count%4==0) { line=new LinearLayout(this); line.setWeightSum(4); list.addView(line,new LinearLayout.LayoutParams(-1,dp(132))); }
+                    if (count%3==0) { line=new LinearLayout(this); line.setWeightSum(3); list.addView(line,new LinearLayout.LayoutParams(-1,px(130))); }
                     LinearLayout phone=storeTile(e,true);
-                    phone.setOnFocusChangeListener((v,focus)->styleTile(v,focus));
+                    phone.setOnFocusChangeListener((v,focus)->{styleTile(v,focus);if(focus)preview(e,true);});
                     phone.setOnClickListener(v->showPhoneQr());
                     addStoreTile(line,phone); count++;
                 }
@@ -156,29 +195,29 @@ public final class ApplicationsActivity extends Activity {
         lp.setMargins(dp(5),dp(5),dp(5),dp(5)); line.addView(tile,lp);
     }
     private void styleTile(android.view.View v,boolean focus) {
-        int a=Prefs.accent();
-        GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                focus?new int[]{Accent.FILL[a],0xff182532}:new int[]{0xff253745,0xff18232e});
-        g.setCornerRadius(dp(14)); if(focus) g.setStroke(dp(2),Accent.EDGE[a]); v.setBackground(g);
+        if(grid){
+            GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    focus?new int[]{Accent.FILL[Prefs.accent()],0xff20313d}:new int[]{0xff263c49,0xff17232f});
+            bg.setCornerRadius(px(18));
+            bg.setStroke(Math.max(1,px(2)),focus?Accent.EDGE[Prefs.accent()]:0xff344a58);
+            v.setBackground(bg);
+        }else v.setBackground(SettingsWidgets.menuRow(this,focus));
     }
     private LinearLayout storeTile(AppCatalog.Entry e,boolean phone) {
-        LinearLayout tile=new LinearLayout(this); tile.setOrientation(1); tile.setGravity(Gravity.CENTER);
-        tile.setFocusable(true); styleTile(tile,false);
+        LinearLayout tile=new LinearLayout(this);tile.setOrientation(0);tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(px(18),0,px(14),0);
+        tile.setFocusable(true);styleTile(tile,false);
         ImageView icon=new ImageView(this);
-        try (java.io.InputStream in=getAssets().open("store-icons/"+e.pkg+".img")) {
-            android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeStream(in);
-            if (bitmap==null) throw new java.io.IOException();
-            icon.setImageBitmap(bitmap);
-        } catch (Exception ex) {
-            try { icon.setImageDrawable(getPackageManager().getApplicationIcon(e.pkg)); }
-            catch (Exception missing) { icon.setImageDrawable(new StoreIcon(e.name,e.pkg)); }
-        }
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        tile.addView(icon,new LinearLayout.LayoutParams(dp(54),dp(54)));
-        TextView name=label(phone?"LocalSend · телефон":e.name,17,Color.WHITE);
-        name.setSingleLine(); name.setGravity(Gravity.CENTER); name.setTypeface(Typeface.DEFAULT,Typeface.BOLD); tile.addView(name);
-        TextView status=label(phone?"QR · Google Play":AppCatalog.installed(this,e)!=null?"Установлено":"Открыть",13,0xffb5c5ce);
-        status.setGravity(Gravity.CENTER); tile.addView(status);
+        icon.setImageDrawable(appIcon(e));icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams image=new LinearLayout.LayoutParams(px(72),px(72));
+        image.rightMargin=px(16);tile.addView(icon,image);
+        LinearLayout text=new LinearLayout(this);text.setOrientation(1);
+        tile.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        TextView name=label(phone?"LocalSend · телефон":e.name,27,Color.WHITE);
+        name.setSingleLine();name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setTypeface(Ui.displaySemibold);text.addView(name);
+        TextView status=label(phone?"QR · Google Play":AppCatalog.installed(this,e)!=null?"Установлено":category(e),20,0xffb5c5ce);
+        status.setSingleLine();status.setEllipsize(android.text.TextUtils.TruncateAt.END);text.addView(status);
         return tile;
     }
     private void showPhoneQr() {
@@ -189,27 +228,86 @@ public final class ApplicationsActivity extends Activity {
         for(int y=0;y<n;y++) for(int x=0;x<n;x++) if(modules[y][x])
             for(int dy=0;dy<scale;dy++) for(int dx=0;dx<scale;dx++)
                 bmp.setPixel((x+4)*scale+dx,(y+4)*scale+dy,Color.BLACK);
-        ImageView image=new ImageView(this); image.setImageBitmap(bmp);
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        int width=Math.round(getResources().getDisplayMetrics().widthPixels*.90f);
+        int qrSize=Math.round(width*.27f);
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.HORIZONTAL);content.setGravity(Gravity.CENTER_VERTICAL);
+        content.setPadding(px(42),px(38),px(42),px(38));
+        GradientDrawable background=new GradientDrawable();background.setColor(0xff202c37);
+        background.setCornerRadius(px(32));background.setStroke(Math.max(1,px(2)),0xff364d5a);
+        content.setBackground(background);
+        ImageView image=new ImageView(this);image.setImageBitmap(bmp);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout content=new LinearLayout(this); content.setGravity(Gravity.CENTER);
-        content.addView(image,new LinearLayout.LayoutParams(dp(250),dp(250)));
-        new AlertDialog.Builder(this).setTitle("LocalSend для Android")
-            .setMessage("Отсканируйте QR-код камерой телефона, чтобы открыть Google Play.")
-            .setView(content).setPositiveButton("Закрыть",null).show();
+        LinearLayout.LayoutParams qrParams=new LinearLayout.LayoutParams(qrSize,qrSize);
+        qrParams.rightMargin=px(58);content.addView(image,qrParams);
+        LinearLayout info=new LinearLayout(this);info.setOrientation(LinearLayout.VERTICAL);
+        content.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+        TextView eyebrow=label("QR-КОД",24,Accent.EDGE[Prefs.accent()]);
+        eyebrow.setTypeface(Ui.displaySemibold);info.addView(eyebrow);
+        TextView title=label("LocalSend для телефона",38,Color.WHITE);
+        title.setTypeface(Ui.displaySemibold);title.setPadding(0,px(20),0,px(16));info.addView(title);
+        TextView instructions=label("Отсканируйте QR-код камерой телефона, чтобы открыть страницу приложения.",28,0xffd0dbe2);
+        info.addView(instructions);
+        TextView source=label("Google Play  ·  Android",24,0xffa5b6c2);
+        source.setPadding(0,px(20),0,0);info.addView(source);
+        content.setFocusableInTouchMode(true);
+        dialog.setContentView(content);dialog.setCancelable(true);
+        android.view.Window window=dialog.getWindow();
+        if(window!=null){
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(.55f);
+            window.setLayout(width,android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+        if(window!=null)window.setLayout(width,android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
     }
     private LinearLayout addRow(String name,String description) {
-        LinearLayout row=new LinearLayout(this); row.setOrientation(1); row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20),dp(10),dp(20),dp(10)); row.setFocusable(true); row.setClickable(true);
-        row.setBackground(box(false)); row.setOnFocusChangeListener((v,f)->row.setBackground(box(f)));
-        TextView title=label(name,22,Color.WHITE); title.setTypeface(Typeface.DEFAULT,Typeface.BOLD); row.addView(title);
-        row.addView(label(description,16,0xffb5c5ce));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=dp(8); list.addView(row,lp);
+        LinearLayout row=new LinearLayout(this);row.setOrientation(1);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(true);row.setClickable(true);styleTile(row,false);
+        row.setPadding(px(30),0,px(20),0);
+        row.setOnFocusChangeListener((v,f)->styleTile(row,f));
+        row.addView(label(name,28,Color.WHITE));
+        row.addView(label(description,20,0xffb5c5ce));
+        list.addView(row,new LinearLayout.LayoutParams(-1,px(86)));
         return row;
     }
+    private final class StoreDialogBuilder extends AlertDialog.Builder {
+        StoreDialogBuilder(){super(ApplicationsActivity.this,android.R.style.Theme_Material_Dialog_Alert);}
+        @Override public AlertDialog show(){AlertDialog d=super.show();styleDialog(d);return d;}
+    }
+    private void styleDialog(AlertDialog d){
+        android.view.Window window=d.getWindow();
+        if(window!=null){
+            GradientDrawable bg=new GradientDrawable();bg.setColor(0xff19242f);
+            bg.setCornerRadius(px(18));bg.setStroke(Math.max(1,px(2)),0xff334b59);
+            window.setBackgroundDrawable(bg);
+        }
+        for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
+            Button b=d.getButton(which);
+            if(b!=null){b.setAllCaps(false);b.setTextColor(Accent.EDGE[Prefs.accent()]);
+                b.setBackground(SettingsWidgets.menuRow(this,b.hasFocus()));
+                b.setOnFocusChangeListener((v,f)->v.setBackground(SettingsWidgets.menuRow(this,f)));}
+        }
+    }
+    private AlertDialog showDialog(AlertDialog.Builder builder){
+        AlertDialog d=builder.show();styleDialog(d);return d;
+    }
     private void detail(AppCatalog.Entry e) {
+        if (e.kind.equals("website")) {
+            new StoreDialogBuilder().setTitle(e.name)
+                .setMessage("Открыть страницу загрузки приложения?")
+                .setNegativeButton("Назад",null).setPositiveButton("Открыть",(d,w)->{
+                    try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(e.source))); }
+                    catch (RuntimeException ex) { Toast.makeText(this,"Нет приложения для открытия ссылки",Toast.LENGTH_LONG).show(); }
+                }).show();
+            return;
+        }
         if (e.kind.equals("sourceOnly")) {
             String repo=e.source.replace("https://api.github.com/repos/","https://github.com/").replace("/releases/latest","");
-            new AlertDialog.Builder(this).setTitle(e.name)
+            new StoreDialogBuilder().setTitle(e.name)
                 .setMessage("Готовый APK в официальных релизах отсутствует. Исходный код доступен на GitHub.")
                 .setNegativeButton("Назад",null).setPositiveButton("Открыть GitHub",(d,w)->{
                     try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(repo))); }
@@ -217,8 +315,17 @@ public final class ApplicationsActivity extends Activity {
                 }).show();
             return;
         }
+        if (e.kind.equals("rustoreLink")) {
+            new StoreDialogBuilder().setTitle(e.name)
+                .setMessage("Официальная мобильная версия в RuStore. Управление пультом требует проверки.")
+                .setNegativeButton("Назад",null).setPositiveButton("Открыть RuStore",(d,w)->{
+                    try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(e.source))); }
+                    catch (RuntimeException ex) { Toast.makeText(this,"Нет приложения для открытия ссылки",Toast.LENGTH_LONG).show(); }
+                }).show();
+            return;
+        }
         if (e.kind.equals("store")) {
-            new AlertDialog.Builder(this).setTitle(e.name)
+            new StoreDialogBuilder().setTitle(e.name)
                 .setMessage("Официальная ТВ-версия распространяется через Google Play.")
                 .setNegativeButton("Назад",null).setPositiveButton("Открыть магазин",(d,w)->{
                     try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id="+e.pkg))); }
@@ -226,7 +333,7 @@ public final class ApplicationsActivity extends Activity {
                 }).show();
             return;
         }
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(e.name).setMessage("Проверяем опубликованную версию…")
+        AlertDialog.Builder builder=new StoreDialogBuilder().setTitle(e.name).setMessage("Проверяем опубликованную версию…")
             .setNegativeButton("Назад",null).setPositiveButton("Проверить версию",null);
         if(AppCatalog.installed(this,e)!=null) builder.setNeutralButton("Открыть",(d,w)->{
             android.content.Intent launch=HomeApps.launchIntent(getPackageManager(),e.pkg);
@@ -234,7 +341,7 @@ public final class ApplicationsActivity extends Activity {
             else Toast.makeText(this,"Нет экрана запуска",Toast.LENGTH_SHORT).show();
         });
         AlertDialog d=builder.create();
-        d.show(); d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        d.show(); styleDialog(d); d.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         check(e,d);
     }
     private void check(AppCatalog.Entry e,AlertDialog d) {
@@ -272,14 +379,14 @@ public final class ApplicationsActivity extends Activity {
     private void download(AppCatalog.Entry e,AppCatalog.Release r,boolean verifyOnly) {
         if (downloading) return;
         downloading=true;
-        AlertDialog progress=new AlertDialog.Builder(this).setTitle(e.name).setMessage("Скачиваем и проверяем APK…").setCancelable(false).show();
+        AlertDialog progress=new StoreDialogBuilder().setTitle(e.name).setMessage("Скачиваем и проверяем APK…").setCancelable(false).show();
         IO.execute(()->{
             try {
                 String version=AppCatalog.download(this,e,r);
                 runOnUiThread(()->{
                     downloading=false; progress.dismiss(); pending=e; pendingRelease=r;
                     if (!isFinishing() && !isDestroyed()) {
-                        if (verifyOnly) new AlertDialog.Builder(this).setTitle(e.name)
+                        if (verifyOnly) new StoreDialogBuilder().setTitle(e.name)
                             .setMessage("Доступна версия "+version+". Установить обновление?")
                             .setNegativeButton("Назад",null).setPositiveButton("Установить",(d,w)->install()).show();
                         else install();
@@ -289,12 +396,12 @@ public final class ApplicationsActivity extends Activity {
                 runOnUiThread(()->{
                     downloading=false; progress.dismiss();
                     if (ex instanceof AppCatalog.NoUpdate) {
-                        if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this)
+                        if (!isFinishing() && !isDestroyed()) new StoreDialogBuilder()
                             .setTitle(e.name).setMessage("Установлена эта или более новая версия.")
                             .setPositiveButton("ОК",null).show();
                         return;
                     }
-                    if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this).setTitle(e.name)
+                    if (!isFinishing() && !isDestroyed()) new StoreDialogBuilder().setTitle(e.name)
                         .setMessage("Загрузка не выполнена. "+ex.getMessage()).setPositiveButton("ОК",null).show();
                 });
             }
@@ -312,7 +419,7 @@ public final class ApplicationsActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); startActivity(i);
             pending=null; pendingRelease=null;
         } catch (RuntimeException ex) {
-            new AlertDialog.Builder(this).setMessage("Системный установщик недоступен").setPositiveButton("ОК",null).show();
+            new StoreDialogBuilder().setMessage("Системный установщик недоступен").setPositiveButton("ОК",null).show();
         }
     }
     @Override protected void onResume() {

@@ -84,9 +84,7 @@ final class YoutubePicks {
     }
     // YouTube Charts' public web client. The endpoint may change independently of WPTV.
     private static JSONArray chart(String region,boolean videos) throws Exception {
-        Matcher publicKey=Pattern.compile("AIza[0-9A-Za-z_-]{35}").matcher(fetch("https://music.youtube.com/"));
-        if (!publicKey.find()) throw new java.io.IOException("YouTube web client unavailable");
-        String key=publicKey.group();
+        String key="AIzaSyCzEW7JUJdSql0-2V4tHUb6laYm4iAE_dM";
         JSONObject client=new JSONObject().put("clientName","WEB_MUSIC_ANALYTICS")
             .put("clientVersion","0.2").put("gl",region.isEmpty()?"US":region)
             .put("hl","en").put("theme","MUSIC");

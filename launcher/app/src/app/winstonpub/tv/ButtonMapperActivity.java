@@ -50,12 +50,16 @@ public class ButtonMapperActivity extends SettingsPageActivity {
         }
         return false;
     }
-    private void button(String text, Runnable click) {
-        TextView b=new TextView(this); b.setText(text); b.setTextSize(20); b.setTextColor(0xfff4f8fa);
+    private void button(String text, Runnable click) { button(text,click,false); }
+    private void button(String text,Runnable click,boolean opens) {
+        TextView b=new TextView(this);
+        b.setText(text);
+        b.setTextSize(20); b.setTextColor(0xfff4f8fa);
         b.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
         b.setPadding(dp(20),0,dp(20),0); settingsRow(b,text);
+        if (text.equals("Кнопка приложения") || opens || text.startsWith("Открыть") || text.startsWith("Информация")) navigationArrow(b);
         b.setOnClickListener(v -> click.run());
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(56)); lp.bottomMargin=dp(8);
+        LinearLayout.LayoutParams lp=menuParams();
         layout.addView(b,lp);
     }
     private int dp(int n) { return SettingsWidgets.dp(this,n); }
@@ -66,6 +70,7 @@ public class ButtonMapperActivity extends SettingsPageActivity {
     private void render() {
         maps=ButtonMap.read(this);
         settingsPage("Кнопки пульта","Назначение кнопок телевизионного пульта");
+        setPagePreview(new SettingsIllustration(this,true));
         TextView status=new TextView(this);
         status.setText(enabled()?"Служба специальных возможностей включена"
                 :configured()?"Разрешение сохранено, Android ещё не подключил службу"
@@ -87,7 +92,7 @@ public class ButtonMapperActivity extends SettingsPageActivity {
         button("Другая кнопка",()->capture(""));
         section("Назначенные кнопки");
         List<String> keys=new ArrayList<>(); maps.keys().forEachRemaining(keys::add); Collections.sort(keys);
-        for(String id:keys) button(name(id),()->edit(id));
+        for(String id:keys) button(name(id),()->edit(id),true);
         if(keys.isEmpty()) {
             TextView hint=new TextView(this); hint.setText("Пока нет назначений. Добавьте кнопку и нажмите её на пульте.");
             hint.setTextColor(0xffb5c5ce); hint.setTextSize(17); layout.addView(hint);

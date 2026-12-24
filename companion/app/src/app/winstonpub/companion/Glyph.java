@@ -25,6 +25,20 @@ final class Glyph extends Drawable {
             c.drawRoundRect(3, 4, 21, 20, 3, 3, p);
             c.drawCircle(8.5f, 9, 1.6f, p);
             line(c, 4, 17, 10, 12, 14, 16, 17, 13, 21, 17);
+        } else if ("screen".equals(kind)) {
+            c.drawRoundRect(2, 4, 22, 18, 3, 3, p);
+            line(c, 12, 18, 12, 21); line(c, 8, 21, 16, 21);
+        } else if ("remote".equals(kind)) {
+            c.drawRoundRect(7, 2, 17, 22, 3, 3, p);
+            c.drawCircle(12, 9, 2.5f, p);
+            line(c, 10, 15, 14, 15); line(c, 10, 18, 14, 18);
+        } else if ("backup".equals(kind) || "restore".equals(kind)) {
+            line(c, 4, 14, 4, 20, 20, 20, 20, 14);
+            if ("backup".equals(kind)) {
+                line(c, 12, 16, 12, 3); line(c, 7, 8, 12, 3, 17, 8);
+            } else {
+                line(c, 12, 3, 12, 16); line(c, 7, 11, 12, 16, 17, 11);
+            }
         } else if ("kinorium".equals(kind)) {
             c.drawCircle(12,12,9,p);
             line(c, 9, 7, 9, 17); line(c, 16, 7, 9, 12, 16, 17);

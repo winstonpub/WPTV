@@ -39,11 +39,8 @@ abstract class TvPanelActivity extends Activity {
     Button button(String text,Runnable action) {
         Button b=new Button(this); b.setText(text); b.setAllCaps(false); b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         b.setTextSize(17); b.setTextColor(Color.WHITE); b.setPadding(dp(18),0,dp(18),0);
-        StateListDrawable bg=new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused},shape(0xFF234A52,0xFF57D9CE));
-        bg.addState(new int[]{android.R.attr.state_pressed},shape(0xFF234A52,0xFF57D9CE));
-        bg.addState(new int[]{},shape(0xFF192635,0xFF334455));
-        b.setBackground(bg); b.setFocusable(true);
+        b.setBackground(shape(0xFF192635,0xFF334455));
+        b.setOnFocusChangeListener((v,f)->v.setBackground(f?shape(0xFF234A52,0xFF57D9CE):shape(0xFF192635,0xFF334455)));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(52)); lp.bottomMargin=dp(7);
         body.addView(b,lp); b.setOnClickListener(v->action.run()); return b;
     }

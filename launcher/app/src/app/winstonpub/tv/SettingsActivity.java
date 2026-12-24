@@ -68,6 +68,7 @@ public class SettingsActivity extends Activity {
         Ui.init(this);
         view = new SettingsView(this);
         if (getIntent().getBooleanExtra("home_settings", false)) view.showSettingsRow(0);
+
         setContentView(view);
     }
 
@@ -619,10 +620,10 @@ public class SettingsActivity extends Activity {
             case MAIN: return mainNames().length;
                 case HOME_CHOICE: return 2;
                 case HOME_HUB: return 3;
-                case HOME_GROUPS: return 6;
+                case HOME_GROUPS: return GROUPS.length;
                 case SAVER_SETTINGS: return 4;
                 case WEATHER_HUB: return 2;
-                case WEATHER_SETTINGS: return 3;
+                case WEATHER_SETTINGS: return 2;
                 case CURRENCY_SETTINGS: return SETTINGS_VISIBLE;
                 case HOME_SETTINGS: return Math.min(SETTINGS_VISIBLE, settingLabels().length);
                 case PICKER: return Math.min(PICK_VISIBLE, pickLabels.size());
@@ -682,7 +683,7 @@ public class SettingsActivity extends Activity {
                     c.drawText(KinoriumPicks.status(getContext()), cx, 816*k, caption);
                 }
                 if (screen == HOME_GROUPS || screen == HOME_HUB || screen == SAVER_SETTINGS) {
-                    String[] captions = screen == HOME_GROUPS ? new String[]{"Тема, цвет акцента, размытие и фотографии","Город и прогноз","Выбор валют для виджета","Подборки и продолжение просмотра","Пульт, приложения, входы и звуки","Резервная копия и обновления"}
+                    String[] captions = screen == HOME_GROUPS ? new String[]{"Тема, цвет акцента, размытие и фотографии","Погода и прогноз","Видимость виджетов","Подборки и продолжение просмотра","Пульт, приложения, входы и звуки","Резервная копия и обновления"}
                         : screen == HOME_HUB ? new String[]{"WPTV или заводской экран","Оформление, виджеты и приложения","Фотографии и режим показа"}
                         : new String[]{"Посмотреть выбранную заставку","Время бездействия на главном экране","Выбрать приложение заставки","Настроить заставку WPTV"};
                     Paint caption = Ui.text(Ui.medium, 26*k, 0xCCFFFFFF);
@@ -841,6 +842,7 @@ public class SettingsActivity extends Activity {
                     homePreview.resume();
                 } else homePreview.pause();
             }
+            homePreview.showBlockStylePreview(show && screen == PICKER && pickFor == OPTION && previewKind == 8);
             if (show && previewVersion != Prefs.version) {
                 previewVersion = Prefs.version;
                 homePreview.refreshSettingsPreview();
@@ -856,7 +858,7 @@ public class SettingsActivity extends Activity {
         @Override public boolean dispatchTouchEvent(MotionEvent event) { return onTouchEvent(event); }
 
         private String[] mainNames() {
-            return new String[]{"Главный экран","Избранные приложения","Верхние кнопки","Входы телевизора","Кнопки пульта","Настройки Android TV","IPTV-плейлисты","Компаньон","Проверка скорости","Инструменты WPTV"};
+            return new String[]{"Главный экран","Избранные приложения","Верхние кнопки","Входы телевизора","Кнопки пульта","Настройки Android TV","IPTV-плейлисты","Компаньон","Проверка скорости","Клавиатура WPTV"};
         }
         private void drawMain(Canvas c, float seconds) {
             boolean working = busy();
@@ -1210,6 +1212,8 @@ public class SettingsActivity extends Activity {
                         if (backDown && !e.isCanceled()) {
                             if (screen == PICKER && pickFor == OPTION) {
                                 returnOption();
+                            } else if ((screen == WEATHER_SETTINGS || screen == CURRENCY_SETTINGS) && activity.getIntent().hasExtra("widgetPage")) {
+                                activity.finish();
                             } else if (screen == WEATHER_SETTINGS || screen == CURRENCY_SETTINGS) {
                                 page(HOME_GROUPS, screen == WEATHER_SETTINGS ? 1 : 2);
                             } else if (screen == WEATHER_HUB) {
@@ -1231,7 +1235,7 @@ public class SettingsActivity extends Activity {
                                 pickScroll = 0;   // the picker's scroll isn't this short list's
                                 screen = POWER;
                             } else if (screen == PICKER && (pickFor == PICK_CITY || pickFor == PICK_LANGUAGE)) {
-                                if (pickFor == PICK_CITY && weatherCityPicker) { weatherCityPicker = false; page(WEATHER_SETTINGS, 1); }
+                                if (pickFor == PICK_CITY && weatherCityPicker) { weatherCityPicker = false; page(WEATHER_SETTINGS, 0); }
                                 else showSettingsRow(pickFor == PICK_CITY ? shownRow(CITY_ROW) : 0);
                             } else if (screen == PICKER) {
                                 focus = pickFor - 1;
@@ -1281,15 +1285,14 @@ public class SettingsActivity extends Activity {
                 LIVE_BUTTON_ROW = 19, BURN_IN_ROW = 20, WEATHER_ROW = 21, CITY_ROW = 22, FORECAST_ROW = 23, PLAYING_ROW = 24,
                 HOME_ROW = Config.HOME_ASSISTANT ? 25 : -1, QUOTES_ROW = Config.HOME_ASSISTANT ? 26 : 25, COIN_ROWS = QUOTES_ROW + 1;
         /** No "home" on Xiaomi TVs: their remote sends one Home press as a burst of presses (HomeView.BURST_MS). */
-        private static final String[] RECENTS = RemoteKeys.XIAOMI ? new String[] {"off", "drawer"}
-                : new String[] {"off", "drawer", "home"};
+        private static final String[] RECENTS = new String[] {"off", "twice"};
         /** Home Settings rows on screen at once (what fits above the hints at 1080p); a longer list scrolls. */
         private static final int SETTINGS_VISIBLE = 10;
 
         /** The Dollar row is there when the Dollar card can show; HomeData reads that from its cache when it's built. */
         private boolean dollar() {
             HomeData.get(getContext());
-            return HomeData.dollarRow();
+            return false;
         }
 
         /** Home Settings got shorter under the focus (the Dollar row went): the scroll and the focus stay inside the list. */
@@ -1311,14 +1314,14 @@ public class SettingsActivity extends Activity {
         }
         // Logical order of the home settings. Row IDs remain stable for the handlers.
         private static int[] orderedRows() {
-            return new int[] {2, COIN_ROWS + 9, DARK_FROM_ROW, DARK_UNTIL_ROW, BLUR_ROW, PHOTOS_ROW,
+            return new int[] {2, COIN_ROWS + 9, COIN_ROWS + 12, DARK_FROM_ROW, DARK_UNTIL_ROW, BLUR_ROW, PHOTOS_ROW,
                     WEATHER_ROW, CITY_ROW, FORECAST_ROW, QUOTES_ROW, COIN_ROWS, COIN_ROWS + 1, COIN_ROWS + 2,
                     PICKS_ROW, WATCH_ROW, SAVER_ROW, PLAYING_ROW,
                     ANDROID_APPS_ROW, FOLDERS_ROW, RECENTS_ROW, STATUS_ICONS_ROW, BLUETOOTH_ROW,
                     POWER_ON_ROW, LIVE_BUTTON_ROW, BURN_IN_ROW, SOUNDS_ROW, HOME_ROW,
                     COIN_ROWS + 4, COIN_ROWS + 5, COIN_ROWS + 8};
         }
-        private static final String[] GROUPS = {"Оформление", "Погода", "Курсы валют", "Контент и виджеты", "Приложения и управление", "Система"};
+        private static final String[] GROUPS = {"Оформление", "Погода", "Виджеты", "Контент", "Приложения и управление", "Система"};
         private static final String[] HUB = {"Выбор главного экрана", "Настройки главного экрана", "Настройки заставки", "Стиль рабочего стола"};
 
         private static final String[] HOME_BACKGROUNDS = {"Обои Wallhaven","Слайд-шоу","Своя фотография"};
@@ -1360,14 +1363,14 @@ public class SettingsActivity extends Activity {
         private static final String[] COLORS = {"Бирюзовый", "Фиолетовый", "Тёмно-фиолетовый", "Морская волна", "Синий", "Небесный", "Малиновый", "Розовый", "Янтарный", "Коралловый", "Индиго", "Оливковый"};
         private static final String[] INTERVALS = {"30 секунд", "1 минута", "2 минуты", "5 минут", "10 минут", "30 минут"};
         private List<Integer> orderedVisible() {
-            int[][] groups = {{2,DARK_FROM_ROW,COIN_ROWS+9,DARK_UNTIL_ROW,BLUR_ROW,PHOTOS_ROW},
-                {WEATHER_ROW,CITY_ROW,FORECAST_ROW},
-                {QUOTES_ROW,COIN_ROWS,COIN_ROWS+1,COIN_ROWS+2},
+            int[][] groups = {{2,DARK_FROM_ROW,COIN_ROWS+9,COIN_ROWS+12,DARK_UNTIL_ROW,BLUR_ROW,PHOTOS_ROW},
+                {CITY_ROW,FORECAST_ROW},
+                {},
                     {PICKS_ROW,COIN_ROWS+11,WATCH_ROW,HOME_ROW},
                 {ANDROID_APPS_ROW,FOLDERS_ROW,RECENTS_ROW,STATUS_ICONS_ROW,BLUETOOTH_ROW,POWER_ON_ROW,LIVE_BUTTON_ROW,BURN_IN_ROW,SOUNDS_ROW},
                 {COIN_ROWS+4,COIN_ROWS+5,COIN_ROWS+8}};
             List<Integer> rows = new ArrayList<>();
-            for (int id : groups[homeGroup]) if (id >= 0 && visibleFull(id)) rows.add(id);
+            for (int id : groups[Math.max(0,Math.min(groups.length-1,homeGroup))]) if (id >= 0 && visibleFull(id)) rows.add(id);
             return rows;
         }
         private int full(int shown) {
@@ -1376,7 +1379,7 @@ public class SettingsActivity extends Activity {
         }
         private int shownRow(int full) { return orderedVisible().indexOf(full); }
         private String[] shown(String[] all) {
-            String[] byId = new String[COIN_ROWS + 12];
+            String[] byId = new String[COIN_ROWS + 13];
             for (int i = 0; i < all.length; i++) {
                 int row = i;
                 if (row < byId.length) byId[row] = all[i];
@@ -1386,10 +1389,9 @@ public class SettingsActivity extends Activity {
             return out.toArray(new String[0]);
         }
         private static String settingGroup(int row) {
-            if (row == 2 || row == COIN_ROWS + 9 || row == BLUR_ROW || row == COIN_ROWS + 3 || row == PHOTOS_ROW
+            if (row == 2 || row == COIN_ROWS + 9 || row == COIN_ROWS + 12 || row == BLUR_ROW || row == COIN_ROWS + 3 || row == PHOTOS_ROW
                     || row == DARK_FROM_ROW || row == DARK_UNTIL_ROW) return Ui.tr("Appearance");
             if (row == WEATHER_ROW || row == CITY_ROW || row == FORECAST_ROW) return Ui.tr("Weather");
-            if (row >= QUOTES_ROW && row <= COIN_ROWS + 2) return Ui.tr("Exchange rates");
             if (row == TOP_ROW || row == PICKS_ROW || row == WATCH_ROW || row == SAVER_ROW || row == PLAYING_ROW) return Ui.tr("Home content");
             if (row == COIN_ROWS + 4 || row == COIN_ROWS + 5 || row == COIN_ROWS + 8) return Ui.tr("System");
             return Ui.tr("Device and navigation");
@@ -1411,7 +1413,7 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("Temperature"));
             l.add(Ui.tr("Theme"));
             l.add("Интенсивность темы");
-            l.add("Стили панели");
+            l.add("Панель избранного");
             l.add(Ui.tr("Background blur"));
             l.add(Ui.tr("Clock"));
             l.add("Фон главного экрана");
@@ -1428,15 +1430,12 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("At power-on"));
             l.add(Ui.tr("Live TV button"));
             l.add(Ui.tr("Burn-in protection"));
-            l.add(Ui.tr("Weather widget"));
+            l.add("");
             l.add(Ui.tr("City"));
             l.add(Ui.tr("Forecast"));
             l.add(Ui.tr("Now Playing widget"));
             if (HOME_ROW >= 0) l.add("Home Assistant");
-            l.add(Ui.tr("Exchange rates"));
-            l.add(Ui.tr("US dollar"));
-            l.add(Ui.tr("Euro"));
-            l.add(Ui.tr("Chinese yuan"));
+            l.add("");l.add("");l.add("");l.add("");
             l.add("");   // reserved row ID
             l.add(Ui.tr("Export settings"));
             l.add(Ui.tr("Import settings"));
@@ -1446,6 +1445,7 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("Accent color"));
             l.add("Стиль выделения");
             l.add("Источник рейтинга");
+            l.add("Стили блоков");
             return l.toArray(new String[0]);
         }
 
@@ -1572,7 +1572,7 @@ public class SettingsActivity extends Activity {
             v[SAVER_ROW] = onOff(Prefs.saverWatch());
             v[WATCH_ROW] = watchCount();
             String rec = Prefs.recents();
-            v[RECENTS_ROW] = rec.equals("home") ? Ui.tr("recents|Drawer and Home twice") : rec.equals("drawer") ? Ui.tr("recents|In the drawer") : Ui.tr("Off");
+            v[RECENTS_ROW] = rec.equals("twice") ? "По двойному нажатию Домой" : rec.equals("home") ? Ui.tr("recents|Drawer and Home twice") : rec.equals("drawer") ? Ui.tr("recents|In the drawer") : Ui.tr("Off");
             String power = Prefs.powerOn();
             v[POWER_ON_ROW] = power.equals("home") ? Ui.tr("power|Home screen") : power.equals("live") ? liveButtonValue() : Ui.tr("TV's choice");
             v[LIVE_BUTTON_ROW] = liveButtonValue();
@@ -1581,18 +1581,10 @@ public class SettingsActivity extends Activity {
             v[STATUS_ICONS_ROW] = onOff(Prefs.statusIcons());
             v[BURN_IN_ROW] = onOff(Prefs.burnIn());
             v[BLUETOOTH_ROW] = onOff(Prefs.bluetoothAudio());
-            v[WEATHER_ROW] = onOff(Prefs.weather());
             v[CITY_ROW] = !cityStatus.isEmpty() ? cityStatus : Prefs.city().isEmpty() ? "—" : Prefs.city();
             v[FORECAST_ROW] = Prefs.forecast().equals("days") ? Ui.tr("Next days") : Ui.tr("Next hours");
             v[PLAYING_ROW] = onOff(Prefs.nowPlaying());
             if (HOME_ROW >= 0) v[HOME_ROW] = onOff(HomeAssistant.on(getContext()));
-            v[QUOTES_ROW] = onOff(Prefs.quotes());
-            // No quotes widget, nowhere to show prices: the coins read as off (and stay locked) until it is back on.
-            // v is the full list (shown() takes the two Schedule rows out): the rows counted from the end go through full().
-            for (int i = COIN_ROWS; i < COIN_ROWS + 3; i++) {
-                int k = i - COIN_ROWS;
-                v[i] = onOff(Prefs.quotes() && Prefs.coin(k));
-            }
             v[COIN_ROWS+4] = "›";
             v[COIN_ROWS+5] = "›";
             v[COIN_ROWS + 6] = keyValue(Recs.key());
@@ -1602,6 +1594,7 @@ public class SettingsActivity extends Activity {
             v[COIN_ROWS + 9] = COLORS[Prefs.accent()];
             v[COIN_ROWS + 10] = SELECTION_STYLES[styleIndex(Prefs.SELECTION_IDS, Prefs.selectionStyle())];
             v[COIN_ROWS + 11] = Prefs.ratingSource()==5 ? "TVmaze" : RATING_SOURCES[Prefs.ratingSource()==4 ? 2 : Prefs.ratingSource()==1 ? 1 : 0];
+            v[COIN_ROWS + 12] = PANEL_STYLES[styleIndex(Prefs.PANEL_IDS,Prefs.panelStyle())];
             List<String> visible = new ArrayList<>();
             for (int i : orderedVisible()) visible.add(v[i] == null ? "" : v[i]);
             return visible.toArray(new String[0]);
@@ -1682,9 +1675,7 @@ public class SettingsActivity extends Activity {
                 whyDollar = d;
                 for (int r = 0; r < n; r++) {
                     String need = need(r);
-                    whyRows[r] = screen == HOME_SETTINGS && full(pickScroll + r) >= COIN_ROWS && full(pickScroll + r) <= COIN_ROWS + 2 && !Prefs.quotes()
-                            ? Ui.tr("Turn on exchange rates to select currencies.")
-                            : need == null ? null : Capabilities.missing(getContext(), need);
+                    whyRows[r] = need == null ? null : Capabilities.missing(getContext(), need);
                 }
             }
             return whyRows[i];
@@ -1854,7 +1845,7 @@ public class SettingsActivity extends Activity {
 
         private static final String[] SAVER_CONTROLS = {"Фон заставки", "Смена моих фото", "Случайный порядок фото",
                 "Размер часов", "Положение часов", "Показывать часы", "Показывать дату",
-                "Показывать погоду", "Показывать курсы валют", "Читаемость текста"};
+                "Показывать погоду", "Читаемость текста"};
         private static final int[] IDLE_SECONDS = {15, 30, 60, 120, 300, 600, 0};
         private static final String[] IDLE_LABELS = {"15 секунд", "30 секунд", "1 минута", "2 минуты", "5 минут", "10 минут", "Выключено"};
         private static String idleLabel(int seconds) {
@@ -1865,7 +1856,7 @@ public class SettingsActivity extends Activity {
         private String[] listLabels() {
             if (screen == HOME_HUB) return HUB;
             if (screen == HOME_GROUPS) return GROUPS;
-            if (screen == PANEL_SETTINGS) return new String[]{"Стиль панели избранного", "Стиль выделения", "Ширина панели"};
+            if (screen == PANEL_SETTINGS) return new String[]{"Стиль выделения", "Ширина панели"};
             if (screen == SAVER_CONTENT) return SAVER_CONTROLS;
             if (screen == SAVER_SETTINGS) {
                 SaverChoices savers=SaverChoices.discover(getContext());
@@ -1873,14 +1864,8 @@ public class SettingsActivity extends Activity {
                 return new String[]{"Предпросмотр", "Запуск после бездействия", "Приложение заставки",
                         selected == 0 ? "Настройка заставки WPTV" : "Открыть " + savers.labels[selected]};
             }
-            if (screen == WEATHER_HUB) return new String[]{"Погода","Курсы валют"};
-            if (screen == WEATHER_SETTINGS) return new String[]{"Виджет погоды","Город","Прогноз"};
-            if (screen == CURRENCY_SETTINGS) {
-                String[] labels = new String[HomeData.COINS.length + 1];
-                labels[0] = "Виджет курсов валют";
-                for (int i = 0; i < HomeData.COINS.length; i++) labels[i+1] = HomeData.COIN_NAMES[i] + " · " + HomeData.COINS[i];
-                return labels;
-            }
+            if (screen == WEATHER_HUB) return new String[]{"Погода"};
+            if (screen == WEATHER_SETTINGS) return new String[]{"Город","Прогноз"};
             return screen == REMOTE_KEYS ? keyLabels() : screen == POWER ? powerLabels() : screen == PICKS ? picksLabels() : settingLabels();
         }
 
@@ -1888,24 +1873,17 @@ public class SettingsActivity extends Activity {
             if (screen == HOME_HUB) return new String[]{freeActive() ? "WPTV" : Ui.tr("Original"),"›","›"};
             if (screen == HOME_GROUPS) return new String[]{"›","›","›","›","›","›"};
             if (screen == PANEL_SETTINGS) return new String[]{
-                    PANEL_STYLES[styleIndex(Prefs.PANEL_IDS, Prefs.panelStyle())],
                     SELECTION_STYLES[styleIndex(Prefs.SELECTION_IDS, Prefs.selectionStyle())], Prefs.panelFullWidth()?"Во всю ширину":"По размеру приложений"};
             if (screen == SAVER_CONTENT) return new String[]{saverBackgroundLabel(),INTERVALS[intervalIndex()],
                     onOff(Photos.shuffled(getContext())),SIZES[Prefs.saverClockSize()],POSITIONS[Prefs.saverPosition()],
                     onOff(Prefs.saverClock()),onOff(Prefs.saverDate()),onOff(Prefs.saverWeather()),
-                    onOff(Prefs.saverRates()),READABILITY[Prefs.saverReadability()]};
+                    READABILITY[Prefs.saverReadability()]};
             if (screen == SAVER_SETTINGS) {
                 SaverChoices savers=SaverChoices.discover(getContext());
                 return new String[]{"›",idleLabel(Prefs.saverIdleSeconds()),savers.labels[savers.selected(getContext())],"›"};
             }
-            if (screen == WEATHER_HUB) return new String[]{"›","›"};
-            if (screen == WEATHER_SETTINGS) return new String[]{onOff(Prefs.weather()),Prefs.city(),Prefs.forecast().equals("days") ? "По дням" : "По часам"};
-            if (screen == CURRENCY_SETTINGS) {
-                String[] values = new String[HomeData.COINS.length + 1];
-                values[0] = onOff(Prefs.quotes());
-                for (int i = 0; i < HomeData.COINS.length; i++) values[i+1] = onOff(Prefs.coin(i));
-                return values;
-            }
+            if (screen == WEATHER_HUB) return new String[]{"›"};
+            if (screen == WEATHER_SETTINGS) return new String[]{Prefs.city(),Prefs.forecast().equals("days") ? "По дням" : "По часам"};
             return screen == REMOTE_KEYS ? keyValues() : screen == POWER ? powerValues() : screen == PICKS ? picksValues() : settingValues();
         }
 
@@ -2113,7 +2091,6 @@ public class SettingsActivity extends Activity {
                 case BLUETOOTH_ROW:   // the drawer reads the paired speakers while it's open
                     Prefs.setBluetoothAudio(!Prefs.bluetoothAudio());
                     return;
-                case WEATHER_ROW: Prefs.setWeather(!Prefs.weather()); break;
                 case CITY_ROW: return;
                 case FORECAST_ROW:   // both are in memory: nothing to fetch
                     Prefs.setForecast(Prefs.forecast().equals("days") ? "hours" : "days");
@@ -2126,13 +2103,7 @@ public class SettingsActivity extends Activity {
                     Prefs.setHomeAssistant(!Prefs.homeAssistant());
                     if (!Prefs.homeAssistant()) HomeAssistant.forget(getContext());
                     return;
-                case QUOTES_ROW: Prefs.setQuotes(!Prefs.quotes()); break;
-                default:
-                    if (!Prefs.quotes()) return;   // Backup, the keys and Updates act on OK only
-                    int coin = row - COIN_ROWS;
-                    int currency = row - COIN_ROWS;
-                    if (currency >= 0 && currency < 3) Prefs.setCoin(currency, !Prefs.coin(currency));
-                    break;
+
             }
             HomeData.get(getContext()).settingsChanged();
         }
@@ -2798,13 +2769,18 @@ public class SettingsActivity extends Activity {
             shelfRows.clear();
             if (!editingTop && !editingInputs) shelfRows.add(new String[] {ORDER_ROW, Ui.tr("Shelf order")});
             for (String pkg : shelfOrder) {
-                for (String[] cand : candidates) if (cand[0].equals(pkg)) { shelfRows.add(cand); break; }
+                for (String[] cand : candidates) if (cand[0].equals(pkg)) { shelfRows.add(cand);
+                    if (editingTop && pkg.equals(HomeApps.TOP_IPTV))
+                        shelfRows.add(new String[]{IPTV_APP_ROW, "Приложение IPTV"});
+                    break; }
             }
             for (String[] cand : candidates) {
-                if (!shelfOrder.contains(cand[0]) && !cand[0].equals(ORDER_ROW) && !cand[0].equals(IPTV_APP_ROW)) shelfRows.add(cand);
+                if (!shelfOrder.contains(cand[0]) && !cand[0].equals(ORDER_ROW) && !cand[0].equals(IPTV_APP_ROW)) {
+                    shelfRows.add(cand);
+                    if (editingTop && cand[0].equals(HomeApps.TOP_IPTV) && !shelfOrder.contains(cand[0]))
+                        shelfRows.add(new String[]{IPTV_APP_ROW, "Приложение IPTV"});
+                }
             }
-            if (editingTop && shelfOrder.contains(HomeApps.TOP_IPTV))
-                shelfRows.add(new String[]{IPTV_APP_ROW, "Приложение IPTV"});
         }
 
         /** The shelf puts the last app opened first, so the places set here don't apply (and can't be changed). */
@@ -2996,33 +2972,18 @@ public class SettingsActivity extends Activity {
             invalidate(); spoken.focusMoved();
             return true;
         }
+        private static final String[] CLOCK_STYLES={"Тонкие","Стандарт","Моноширинные"};
         private static final String[] READABILITY = {"Без эффектов", "Тень", "Обводка и тень", "Усиленная обводка"};
         private static final String[] SIZES = {"Маленькие","Средние","Большие"};
         private static final String[] POSITIONS = {"Авто","Центр","Слева сверху","Слева снизу","Справа снизу","Справа сверху"};
         private boolean openOption() {
             Context c = getContext();
-            if (screen == PANEL_SETTINGS && focus == 2) return options(WIDTH_STYLES, Prefs.panelFullWidth()?1:0,i->Prefs.setPanelFullWidth(i==1));
-            if (screen == PANEL_SETTINGS) return focus == 0
-                    ? options(PANEL_STYLES, styleIndex(Prefs.PANEL_IDS, Prefs.panelStyle()), i -> Prefs.setPanelStyle(Prefs.PANEL_IDS[i]))
-                    : options(SELECTION_STYLES, styleIndex(Prefs.SELECTION_IDS, Prefs.selectionStyle()), i -> Prefs.setSelectionStyle(Prefs.SELECTION_IDS[i]));
-            if (screen == WEATHER_HUB) { page(focus == 0 ? WEATHER_SETTINGS : CURRENCY_SETTINGS, 0); return true; }
+            if (screen == PANEL_SETTINGS && focus == 1) return options(WIDTH_STYLES, Prefs.panelFullWidth()?1:0,i->Prefs.setPanelFullWidth(i==1));
+            if (screen == PANEL_SETTINGS) return options(SELECTION_STYLES, styleIndex(Prefs.SELECTION_IDS, Prefs.selectionStyle()), i -> Prefs.setSelectionStyle(Prefs.SELECTION_IDS[i]));
+            if (screen == WEATHER_HUB) { page(WEATHER_SETTINGS,0); return true; }
             if (screen == WEATHER_SETTINGS) {
-                if (focus == 0) Prefs.setWeather(!Prefs.weather());
-                else if (focus == 1) { askCity(); return true; }
+                if (focus == 0) { askCity(); return true; }
                 else return options(new String[]{"По часам","По дням"}, Prefs.forecast().equals("days") ? 1 : 0, i->Prefs.setForecast(i==1 ? "days" : "hours"));
-                HomeData.get(c).settingsChanged(); invalidate(); return true;
-            }
-            if (screen == CURRENCY_SETTINGS) {
-                if (focus + pickScroll == 0) Prefs.setQuotes(!Prefs.quotes());
-                else {
-                    int i = focus + pickScroll - 1;
-                    if (!Prefs.coin(i) && Prefs.selectedCoins() >= 5) {
-                        Toast.makeText(c, "Можно выбрать максимум 5 валют", Toast.LENGTH_SHORT).show();
-                        return true;
-                    }
-                    Prefs.setCoin(i, !Prefs.coin(i));
-                }
-                HomeData.get(c).settingsChanged(); invalidate(); return true;
             }
             if (screen == SAVER_CONTENT) {
                 int row = focus + pickScroll;
@@ -3034,8 +2995,9 @@ public class SettingsActivity extends Activity {
                 else if (row == 5) Prefs.setSaverClock(!Prefs.saverClock());
                 else if (row == 6) Prefs.setSaverDate(!Prefs.saverDate());
                 else if (row == 7) Prefs.setSaverWeather(!Prefs.saverWeather());
-                else if (row == 8) Prefs.setSaverRates(!Prefs.saverRates());
-                else if (row == 9) return options(READABILITY, Prefs.saverReadability(), Prefs::setSaverReadability);
+                else if (row == 8) return options(READABILITY, Prefs.saverReadability(), Prefs::setSaverReadability);
+
+
                 Prefs.version++;
                 invalidate(); return true;
             }
@@ -3065,6 +3027,7 @@ public class SettingsActivity extends Activity {
             int row = full(focus+pickScroll);
             if (row == PHOTOS_ROW) return options(HOME_BACKGROUNDS, homeBackgroundIndex(),i->chooseBackground(false,HOME_BG_MODES[i]));
             if (row == COIN_ROWS+9) return options(COLORS,Prefs.accent(),Prefs::setAccent);
+            if (row == COIN_ROWS+12) return options(PANEL_STYLES,styleIndex(Prefs.PANEL_IDS,Prefs.panelStyle()),i->Prefs.setPanelStyle(Prefs.PANEL_IDS[i]));
             if (row == COIN_ROWS+10) return options(SELECTION_STYLES,styleIndex(Prefs.SELECTION_IDS,Prefs.selectionStyle()),
                     i -> Prefs.setSelectionStyle(Prefs.SELECTION_IDS[i]));
             if (row == COIN_ROWS+11) {
@@ -3077,7 +3040,7 @@ public class SettingsActivity extends Activity {
                     java.util.Arrays.asList(THEMES).indexOf(Prefs.theme()),i->{Prefs.setTheme(THEMES[i]); SleepOverlay.update(c);});
             if (row == FORECAST_ROW) return options(new String[]{"По часам","По дням"}, Prefs.forecast().equals("days") ? 1 : 0,
                     i->Prefs.setForecast(i==1 ? "days" : "hours"));
-            if (row == RECENTS_ROW) return options(java.util.Arrays.copyOf(new String[]{"Выкл.","В меню приложений","В меню и по двойному нажатию Домой"},RECENTS.length),
+            if (row == RECENTS_ROW) return options(new String[]{"Выкл.","По двойному нажатию Домой"},
                     java.util.Arrays.asList(RECENTS).indexOf(Prefs.recents()),i->Prefs.setRecents(RECENTS[i]));
             if (row == POWER_ON_ROW) return options(new String[]{"Как на телевизоре","Главный экран",liveButtonValue()},
                     java.util.Arrays.asList(Prefs.POWER_ON).indexOf(Prefs.powerOn()),i->Prefs.setPowerOn(Prefs.POWER_ON[i]));
@@ -3205,8 +3168,8 @@ public class SettingsActivity extends Activity {
             String[] values = listValues();
             Paint heading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
             String headingText = keys ? Ui.tr("Remote Buttons") : screen == POWER ? Ui.tr("Sleep Timer")
-                    : screen == PICKS ? Ui.tr("Picks") : screen == HOME_HUB ? "Главный экран" : screen == SAVER_CONTENT ? "Настройки заставки в WPTV" : screen == PANEL_SETTINGS ? "Стили панели" : screen == HOME_GROUPS ? "Настройки главного экрана" : screen == SAVER_SETTINGS ? "Настройки заставки"
-                    : screen == WEATHER_HUB ? "Погода и курсы валют" : screen == WEATHER_SETTINGS ? "Погода" : screen == CURRENCY_SETTINGS ? "Курсы валют · " + Prefs.selectedCoins() + " из 5" : GROUPS[homeGroup];
+                    : screen == PICKS ? Ui.tr("Picks") : screen == HOME_HUB ? "Главный экран" : screen == SAVER_CONTENT ? "Настройки заставки в WPTV" : screen == PANEL_SETTINGS ? "Панель избранного" : screen == HOME_GROUPS ? "Настройки главного экрана" : screen == SAVER_SETTINGS ? "Настройки заставки"
+                    : screen == WEATHER_HUB ? "Погода" : screen == WEATHER_SETTINGS ? "Погода" : screen == CURRENCY_SETTINGS ? "Погода" : GROUPS[homeGroup];
             c.drawText(headingText, LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
             float pitch = LIST_ROW_H + LIST_ROW_GAP;
             int from = keys ? 0 : Math.min(pickScroll, Math.max(0, labels.length - rowCount()));
@@ -3385,8 +3348,8 @@ public class SettingsActivity extends Activity {
             }
             if (screen == HOME_GROUPS) {
                 homeGroup = focus;
-                if (homeGroup == 1) { page(WEATHER_SETTINGS, 0); return; }
-                if (homeGroup == 2) { page(CURRENCY_SETTINGS, 0); return; }
+                if(homeGroup==1){page(WEATHER_SETTINGS,0);return;}
+                if(homeGroup==2){activity.startActivity(new android.content.Intent(activity,WidgetSettingsActivity.class));return;}
                 page(HOME_SETTINGS,0);
                 if (homeGroup == 3) { watchApps = null; scanWatchApps(); }
                 return;
@@ -3428,7 +3391,7 @@ public class SettingsActivity extends Activity {
                 String[] city = cities.get(pickScroll + focus);
                 Prefs.setCity(city[1], city[2], city[3]);
                 HomeData.get(c).settingsChanged();
-                if (Prefs.city() != null && screen == PICKER && weatherCityPicker) { weatherCityPicker = false; page(WEATHER_SETTINGS, 1); }
+                if (Prefs.city() != null && screen == PICKER && weatherCityPicker) { weatherCityPicker = false; page(WEATHER_SETTINGS, 0); }
                 else showSettingsRow(shownRow(CITY_ROW));
             } else if (screen == PICKER && (pickFor == PICK_PHOTOS || pickFor == PICK_ALBUM)) {
                 pickPhotoSource();
@@ -3535,7 +3498,7 @@ public class SettingsActivity extends Activity {
                 activity.startActivity(new Intent(activity, CompanionReceiverActivity.class));
                 return;
             } else if (focus == 9) {
-                activity.startActivity(new Intent(activity, WptvToolsActivity.class));
+                activity.startActivity(new Intent(activity, KeyboardSettingsActivity.class));
                 return;
             } else if (focus == 8) {
                 activity.startActivity(new Intent(activity, SpeedTestActivity.class));

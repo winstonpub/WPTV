@@ -92,6 +92,8 @@ final class KinoriumPicks {
                 }
                 if (profile.userId.isEmpty()) throw new IOException("Профиль не найден. Попробуйте ссылку или ID");
                 if (nick.equals(Prefs.kinoriumNick())) cache.edit().putString("profileId_"+nick,profile.userId).apply();
+                java.util.regex.Matcher total=java.util.regex.Pattern.compile("filmCount[^>]*>.{0,300}?class=.value.>([0-9 ]+)<",java.util.regex.Pattern.DOTALL).matcher(profileHtml);
+                if(total.find())cache.edit().putString("watched_"+nick,total.group(1).trim()).apply();
                 boolean avatarReady=KinoriumAvatar.update(context,nick,address,profileHtml);
                 if (!avatarReady || !KinoriumAvatar.hasName(context,nick)) {
                     try {

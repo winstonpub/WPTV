@@ -35,10 +35,25 @@ final class YoutubeSession {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         c.startActivity(i);
     }
+    private static final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private static Runnable sample;
+    static void observe(Context c){
+        if(sample!=null)handler.removeCallbacks(sample);
+        Context app=c.getApplicationContext();
+        if(!NowPlaying.allowed(app))return;
+        sample=new Runnable(){
+            public void run(){
+                if(!launched || sample!=this)return;
+                WatchNext.captureYoutube(app);
+                handler.postDelayed(this,4000);
+            }
+        };
+        handler.postDelayed(sample,3000);
+    }
     static void markLaunched(boolean startedHere) { owned=startedHere; launched=true; }
     static void returned(Context c) {
         if (!launched) return;
-        launched=false;
+        launched=false; if(sample!=null){handler.removeCallbacks(sample);sample=null;}
         if (owned) {
             owned=false;
             try { if (supported(c)) command(c,false); }

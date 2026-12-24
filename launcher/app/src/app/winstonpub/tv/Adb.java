@@ -245,22 +245,33 @@ final class Adb implements Closeable {
 
     /** Runs a command in the TV's shell and returns its output (stdout and stderr together). */
     String shell(String command) throws IOException {
+        return shellBytes(command,4*1024*1024).toString("UTF-8");
+    }
+
+    /** Binary output with a strict size limit. */
+    ByteArrayOutputStream shellBytes(String command,int limit) throws IOException {
+        return commandBytes("shell:",command,limit);
+    }
+    ByteArrayOutputStream execBytes(String command,int limit) throws IOException {
+        return commandBytes("exec:",command,limit);
+    }
+    private ByteArrayOutputStream commandBytes(String service,String command,int limit) throws IOException {
         int local = nextLocalId++;
-        send(OPEN, local, 0, ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8));
+        send(OPEN, local, 0, (service + command + "\0").getBytes(StandardCharsets.UTF_8));
         int remote = 0;
         ByteArrayOutputStream result = new ByteArrayOutputStream();
         while (true) {
             Message m = read();
             if (m.arg1 != local) continue;
-            if (m.command == OKAY) {
-                remote = m.arg0;
-            } else if (m.command == WRTE) {
+            if (m.command == OKAY) remote = m.arg0;
+            else if (m.command == WRTE) {
+                if(m.data.length>limit-result.size()) throw new IOException("Shell output too large");
                 result.write(m.data);
                 send(OKAY, local, m.arg0, null);
             } else if (m.command == CLSE) {
                 if (remote == 0 && m.arg0 == 0) throw new IOException(Ui.tr("ADB refused the command"));
                 send(CLSE, local, m.arg0, null);
-                return result.toString("UTF-8");
+                return result;
             }
         }
     }

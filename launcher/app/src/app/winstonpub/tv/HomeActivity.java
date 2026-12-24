@@ -33,6 +33,7 @@ public class HomeActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        KeyboardAppearance.migrate(this);
         // Fire TV: HomeActivity answers HOME too, but its manifest entry keeps resumeWhilePausing, which on Fire OS
         // leaves window focus on Amazon's paused launcher. Hand every launch to FireHomeActivity, the Fire TV home.
         if (HomeMode.AMAZON && !(this instanceof FireHomeActivity)) {
@@ -57,6 +58,7 @@ public class HomeActivity extends Activity {
         }
         Ui.init(this);
         ReleaseUpdater.check(this, false);
+        WatchNext.hasAlpaca = !WatchNext.recommendations(this,"alpaca_recs").isEmpty();
         home = new HomeView(this);
         setContentView(home);
         getWindow().setBackgroundDrawable(null);
@@ -220,7 +222,7 @@ public class HomeActivity extends Activity {
             return;
         }
         long now = SystemClock.uptimeMillis();
-        boolean twice = Prefs.recents().equals("home") && lastHome != 0 && now - lastHome < TWICE_MS;
+        boolean twice = (Prefs.recents().equals("home") || Prefs.recents().equals("twice")) && lastHome != 0 && now - lastHome < TWICE_MS;
         lastHome = twice ? 0 : now;
         if (twice) home.showRecents();
         else home.reset(true);

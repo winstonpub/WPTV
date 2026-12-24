@@ -28,7 +28,7 @@ import java.util.regex.*;
 public final class MainActivity extends Activity {
     private EditText code;
     private TextView status;
-    private Button photo, apk, kinorium, scan, connect;
+    private Button photo, apk, kinorium, scan, connect, remote, screen, backup, restore;
     private TextView connectionTitle;
     private LinearLayout pairCard, actions;
     private View dot;
@@ -41,6 +41,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        ReleaseUpdater.check(this, false);
         ScrollView scroll = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -51,7 +52,6 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(box);
         setContentView(scroll);
-        ReleaseUpdater.check(this,false);
         TextView brand = label(box, "WPTV", 12);
         brand.setTextColor(0xff70ddc9); brand.setLetterSpacing(0.13f);
         brand.setTypeface(Typeface.create("sans-serif-medium", 0));
@@ -97,6 +97,22 @@ public final class MainActivity extends Activity {
         connect = styledButton("Подключиться", false);
         connect.setOnClickListener(v -> discover(code.getText().toString().trim())); pairCard.addView(connect);
         space(box, 16);
+        LinearLayout remoteCard = card(box);
+        remote = styledButton("Пульт телевизора", false);
+        icon(remote, "remote", 0xffb7a3f4);
+        remote.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        remote.setOnClickListener(v -> remoteDialog());
+        remoteCard.addView(remote);
+        space(remoteCard, 8);
+        screen = styledButton("Просмотр экрана", false);
+        icon(screen, "screen", 0xffb7a3f4);
+        screen.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        screen.setOnClickListener(v -> {
+            if(validAddress(destination) && session.matches("[0-9a-f]{64}"))
+                startActivity(new Intent(this,ScreenActivity.class));
+        });
+        remoteCard.addView(screen);
+        space(box, 16);
         actions = card(box);
         TextView actionTitle = label(actions, "Передача на ТВ", 21);
         actionTitle.setTypeface(Typeface.create("sans-serif-medium", 0));
@@ -112,20 +128,26 @@ public final class MainActivity extends Activity {
         kinorium.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         kinorium.setOnClickListener(v -> sendKinoriumDialog());
         actions.addView(kinorium);
-        space(actions,8);
-        Button remote=styledButton("Пульт телевизора",false);
-        remote.setOnClickListener(v->remoteDialog()); actions.addView(remote);
-        space(actions,8);
-        Button backup=styledButton("Сохранить настройки ТВ",false);
+        space(box, 16);
+        LinearLayout copies = card(box);
+        TextView copiesTitle = label(copies, "Резервная копия", 21);
+        copiesTitle.setTypeface(Typeface.create("sans-serif-medium", 0));
+        TextView copiesHint = label(copies, "Сохраните настройки ТВ в файл или восстановите их из копии.", 14);
+        copiesHint.setTextColor(0xffaebdc8);
+        space(copies, 12);
+        backup = styledButton("Сохранить настройки ТВ", false);
+        icon(backup, "backup", 0xffb7a3f4);
+        backup.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         backup.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json").putExtra(Intent.EXTRA_TITLE,"wptv-settings.json"); startActivityForResult(i,10);});
-        actions.addView(backup);
-        Button restore=styledButton("Восстановить настройки ТВ",false);
+        copies.addView(backup);
+        space(copies, 8);
+        restore = styledButton("Восстановить настройки ТВ", false);
+        icon(restore, "restore", 0xffb7a3f4);
+        restore.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         restore.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json"); startActivityForResult(i,11);});
-        actions.addView(restore);
-        Button updates=styledButton("Проверить обновления",false);
-        updates.setOnClickListener(v->ReleaseUpdater.check(this,true)); actions.addView(updates);
+        copies.addView(restore);
         setConnection(false);
         space(box, 14);
         TextView note = label(box, "Передача защищена TLS. При ручном подключении сравните отпечатки ТВ и телефона.", 12);
@@ -158,7 +180,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle b) {
-        super.onSaveInstanceState(b); 
+        super.onSaveInstanceState(b);
     }
     @Override protected void onDestroy() { attempt++; stopDiscovery(); main.removeCallbacksAndMessages(null); super.onDestroy(); }
 
@@ -196,6 +218,7 @@ public final class MainActivity extends Activity {
         pairCard.setVisibility(yes ? View.GONE : View.VISIBLE);
         change.setVisibility(yes ? View.VISIBLE : View.GONE);
         photo.setEnabled(yes); apk.setEnabled(yes); kinorium.setEnabled(yes);
+        remote.setEnabled(yes); screen.setEnabled(yes); backup.setEnabled(yes); restore.setEnabled(yes);
         actions.setAlpha(yes ? 1f : .52f);
     }
     private void resetPairing() {
@@ -413,20 +436,10 @@ public final class MainActivity extends Activity {
         c.setRequestProperty("X-Winston-Token",session); return c;
     }
     private void remoteDialog() {
-        LinearLayout grid=new LinearLayout(this); grid.setOrientation(1); grid.setPadding(dp(20),dp(12),dp(20),dp(12));
-        String[][] labels={{"Назад","↑","Домой"},{"←","ОК","→"},{"Ввод","↓","Удалить"}};
-        String[][] keys={{"4","19","3"},{"21","23","22"},{"66","20","67"}};
-        for(int r=0;r<3;r++) {
-            LinearLayout row=new LinearLayout(this); grid.addView(row);
-            for(int col=0;col<3;col++) {
-                final String key=keys[r][col];
-                Button b=styledButton(labels[r][col],col==1 && r==1);
-                row.addView(b,new LinearLayout.LayoutParams(0,dp(58),1));
-                b.setOnClickListener(v->command("/key",key.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
-            }
+        if(!validAddress(destination) || !session.matches("[0-9a-f]{64}")) {
+            status.setText("Сначала подключитесь к телевизору."); return;
         }
-        new android.app.AlertDialog.Builder(this).setTitle("Пульт WPTV").setView(grid)
-            .setNegativeButton("Закрыть",null).show();
+        startActivity(new Intent(this,RemoteActivity.class));
     }
     private void command(String path,byte[] bytes) {
         new Thread(()->{

@@ -29,6 +29,32 @@ final class SettingsWidgets {
         g.setStroke(dp(c,2),focused?Accent.EDGE[a]:0x224d6470);
         return g;
     }
+
+    static GradientDrawable menuRow(Context c,boolean focused) {
+        GradientDrawable background=new GradientDrawable();
+        float k=c.getResources().getDisplayMetrics().widthPixels/1920f; background.setColor(focused?Accent.FILL[Prefs.accent()]:Color.TRANSPARENT);
+        background.setCornerRadius(18*k);
+        if (focused) background.setStroke(Math.max(1,Math.round(2*k)),Accent.EDGE[Prefs.accent()]);
+        return background;
+    }
+
+    static android.graphics.drawable.Drawable chevron(Context c) {
+        return new android.graphics.drawable.Drawable() {
+            public int getIntrinsicWidth() { return dp(c,12); }
+            public int getIntrinsicHeight() { return dp(c,18); }
+            public void draw(Canvas canvas) {
+                android.graphics.Rect b=getBounds();
+                android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                p.setColor(0xff88939e); p.setStrokeWidth(dp(c,2));
+                float x=b.exactCenterX(), y=b.exactCenterY(), d=dp(c,3);
+                canvas.drawLine(x-d,y-d,x,y,p);
+                canvas.drawLine(x,y,x-d,y+d,p);
+            }
+            public void setAlpha(int a) {}
+            public void setColorFilter(ColorFilter f) {}
+            public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
     static void focusable(View v) {
         Context c=v.getContext();
         v.setFocusable(true);

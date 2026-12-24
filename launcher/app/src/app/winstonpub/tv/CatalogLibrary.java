@@ -55,6 +55,7 @@ final class CatalogLibrary {
         int source=Prefs.ratingSource();
         for(Recs.Pick p:input) {
             if(hidden.contains(key(p))) continue;
+            if("provider".equals(p.kind)){out.add(p);continue;}
             JSONObject d=(from>0 || to>0 || genre>0 || sort==2) ? FilmDetails.get(p,view) : null;
             int year=d==null ? 0 : d.optInt("year",0);
             if((from>0 && year<from) || (to>0 && (year==0 || year>to))) continue;
@@ -121,13 +122,20 @@ final class CatalogLibrary {
         return out;
     }
     static void open(android.app.Activity a,Recs.Pick p) {
-        if(p.youtubeSearch!=null) YoutubeGate.openSearch(a,p.youtubeSearch);
+        if ("provider".equals(p.kind) && p.link!=null) {
+            try {
+                android.content.Intent i=android.content.Intent.parseUri(p.link,android.content.Intent.URI_INTENT_SCHEME);
+                i.setComponent(null); i.setSelector(null); i.setPackage(p.pkg);
+                a.startActivity(i);
+            } catch(Exception e) { android.widget.Toast.makeText(a,"Приложение не открыло карточку",0).show(); }
+        } else if(p.youtubeSearch!=null) YoutubeGate.openSearch(a,p.youtubeSearch);
         else if(p.videoId!=null) YoutubeGate.open(a,p.videoId,p.title);
         else if(p.launchUrl!=null && p.launchUrl.startsWith("https://hd.kinopoisk.ru/film/")) KinopoiskOpen.open(a,p.launchUrl,p.title);
         else if(p.kpTop) KinopoiskSearch.open(a,p.title);
         else if(p.launchUrl!=null && p.launchUrl.contains("ivi.ru")) CatalogOpen.open(a,p.launchUrl,p.title);
         else if(p.publicUrl!=null && (p.publicUrl.startsWith("https://www.ivi.ru/")
-                || p.publicUrl.startsWith("https://tv.apple.com/ru/"))) CatalogOpen.open(a,p.publicUrl,p.title);
+                || p.publicUrl.startsWith("https://tv.apple.com/ru/")
+                || ServiceCatalogs.packageForUrl(p.publicUrl)!=null)) CatalogOpen.open(a,p.publicUrl,p.title);
         else AlpacSearch.open(a,p.title);
     }
     private CatalogLibrary() {}

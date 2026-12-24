@@ -187,6 +187,109 @@ final class CompanionLink {
         out.flush();
     }
 
+    private boolean voiceText(String text) throws Exception {
+        String component="app.winstonpub.tv/.WptvKeyboardService";
+        String encoded=android.util.Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);
+        try(Adb adb=Adb.connect(app,5000,null)) {
+            String previous=adb.shell("settings get secure default_input_method").trim();
+            if(!previous.matches("[a-zA-Z0-9_.$]+/[a-zA-Z0-9_.$]+")) return false;
+            boolean already=previous.equals(component) || previous.equals("app.winstonpub.tv/app.winstonpub.tv.WptvKeyboardService");
+            boolean enabled=adb.shell("ime list -s").contains("app.winstonpub.tv/");
+            try {
+                if(!already) {
+                    if(!enabled) adb.shell("ime enable "+component);
+                    adb.shell("ime set "+component);
+                    android.os.SystemClock.sleep(650);
+                }
+                for(int attempt=0;attempt<5;attempt++) {
+                    String result=adb.shell("am broadcast -n app.winstonpub.tv/.VoiceTextReceiver -a app.winstonpub.tv.VOICE_TEXT --es data "+encoded);
+                    if(result.contains("result=1")) return true;
+                    android.os.SystemClock.sleep(250);
+                }
+                return false;
+            } finally {
+                if(!already) {
+                    adb.shell("ime set "+previous);
+                    if(!enabled) adb.shell("ime disable "+component);
+                }
+            }
+        }
+    }
+
+    private void ensureOverlay() throws Exception {
+        if(!android.provider.Settings.canDrawOverlays(app)) {
+            try(Adb adb=Adb.connect(app,3000,null)) {
+                adb.shell("appops set "+HomeMode.PKG+" SYSTEM_ALERT_WINDOW allow");
+            }
+            if(!android.provider.Settings.canDrawOverlays(app)) throw new IOException("Overlay permission unavailable");
+        }
+    }
+    private void cursor(boolean enabled) throws Exception {
+        if(enabled) ensureOverlay();
+        main.post(()->{if(enabled) CursorOverlay.show(app); else CursorOverlay.hide(app);});
+    }
+    private void screenTouch(String value) throws Exception {
+        if(!value.matches("[0-9]{1,4},[0-9]{1,4},[0-9]{1,4},[0-9]{1,4},[012]")) throw new IOException("Invalid touch");
+        String[] parts=value.split(",");
+        int sx=Integer.parseInt(parts[0]),sy=Integer.parseInt(parts[1]),x=Integer.parseInt(parts[2]),y=Integer.parseInt(parts[3]);
+        if(sx>1000 || sy>1000 || x>1000 || y>1000) throw new IOException("Invalid touch");
+        ensureOverlay();
+        java.util.concurrent.FutureTask<int[]> task=new java.util.concurrent.FutureTask<>(()->{
+            ScreenIndicator.viewing(app);ScreenIndicator.usedCursor();
+            return CursorOverlay.place(app,x/1000f,y/1000f);
+        });
+        main.post(task);
+        int[] pos=task.get(3,java.util.concurrent.TimeUnit.SECONDS);
+        if(pos==null) throw new IOException("Cursor unavailable");
+        if(parts[4].equals("0")) return;
+        android.view.WindowManager wm=app.getSystemService(android.view.WindowManager.class);
+        android.util.DisplayMetrics m=new android.util.DisplayMetrics();wm.getDefaultDisplay().getRealMetrics(m);
+        int ax=Math.round(sx*(m.widthPixels-1)/1000f),ay=Math.round(sy*(m.heightPixels-1)/1000f);
+        try(Adb adb=Adb.connect(app,3000,null)) {
+            if(parts[4].equals("1")) adb.shell("input tap "+pos[0]+" "+pos[1]);
+            else adb.shell("input swipe "+ax+" "+ay+" "+pos[0]+" "+pos[1]+" 350");
+        }
+    }
+    private void movePointer(int dx,int dy,boolean click) throws Exception {
+        java.util.concurrent.FutureTask<int[]> task=new java.util.concurrent.FutureTask<>(()->CursorOverlay.move(app,dx,dy));
+        main.post(task);
+        int[] pos=task.get(3,java.util.concurrent.TimeUnit.SECONDS);
+        if(pos==null) throw new IOException("Cursor not active");
+        if(click) try(Adb adb=Adb.connect(app,3000,null)) {
+            adb.shell("input tap "+pos[0]+" "+pos[1]);
+        }
+    }
+
+    private byte[] lastScreen;
+    private long screenAt;
+    private synchronized byte[] screenFrame() throws Exception {
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(lastScreen!=null && now-screenAt<700) return lastScreen;
+        byte[] raw;
+        try(Adb adb=Adb.connect(app,5000,null)) {
+            raw=adb.execBytes("screencap -p",64*1024*1024).toByteArray();
+        }
+        BitmapFactory.Options bounds=new BitmapFactory.Options();
+        bounds.inJustDecodeBounds=true;
+        BitmapFactory.decodeByteArray(raw,0,raw.length,bounds);
+        if(bounds.outWidth<=0 || bounds.outHeight<=0) throw new IOException("Screen unavailable");
+        int sample=1;
+        while(bounds.outWidth/sample>1600 || bounds.outHeight/sample>1600) sample*=2;
+        BitmapFactory.Options opts=new BitmapFactory.Options();opts.inSampleSize=sample;
+        Bitmap bitmap=BitmapFactory.decodeByteArray(raw,0,raw.length,opts);
+        if(bitmap==null) throw new IOException("Screen unavailable");
+        ByteArrayOutputStream jpeg=new ByteArrayOutputStream();
+        try {bitmap.compress(Bitmap.CompressFormat.JPEG,70,jpeg);} finally {bitmap.recycle();}
+        lastScreen=jpeg.toByteArray();screenAt=android.os.SystemClock.elapsedRealtime();
+        return lastScreen;
+    }
+    private static void replyImage(Socket socket,byte[] image) throws IOException {
+        OutputStream out=socket.getOutputStream();
+        out.write(("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: image/jpeg\r\nCache-Control: no-store\r\nContent-Length: "
+            +image.length+"\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.write(image);out.flush();
+    }
+
     private boolean receive(Socket socket) throws IOException {
         InputStream in = new BufferedInputStream(socket.getInputStream());
         int[] budget = {8192};
@@ -223,20 +326,111 @@ final class CompanionLink {
             catch(Exception ignored) {}
         }
         if(!authorized) { reply(socket,403,"Not paired"); return false; }
+        if(request.equals("GET /screen HTTP/1.1")) {
+            try {
+                ensureOverlay();
+                main.post(()->ScreenIndicator.viewing(app));
+                replyImage(socket,screenFrame());
+            }
+            catch(Exception e) {AppLog.w("Screen capture: "+e.getClass().getSimpleName()+": "+e.getMessage());reply(socket,503,"Screen unavailable");}
+            return true;
+        }
+        if(request.equals("GET /favorites HTTP/1.1")) {
+            org.json.JSONArray list=new org.json.JSONArray();
+            android.content.pm.PackageManager pm=app.getPackageManager();
+            for(String pkg:HomeApps.shelfPackages(app)) {
+                if(list.length()>=100 || !pkg.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")) continue;
+                try {
+                    Intent launch=HomeApps.launchIntent(pm,pkg);
+                    if(launch==null) continue;
+                    android.content.pm.ResolveInfo ri=pm.resolveActivity(launch,0);
+                    String name=ri==null?pkg:String.valueOf(ri.loadLabel(pm));
+                    org.json.JSONObject item=new org.json.JSONObject();
+                    item.put("pkg",pkg); item.put("name",name);
+                    try {
+                        android.graphics.drawable.Drawable d=pm.getApplicationIcon(pkg);
+                        Bitmap b=Bitmap.createBitmap(72,72,Bitmap.Config.ARGB_8888);
+                        android.graphics.Canvas canvas=new android.graphics.Canvas(b);
+                        d.setBounds(0,0,72,72); d.draw(canvas);
+                        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                        b.compress(Bitmap.CompressFormat.PNG,100,bytes); b.recycle();
+                        item.put("icon",android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
+                    } catch(Exception ignored) {}
+                    list.put(item);
+                } catch(Exception ignored) {}
+            }
+            reply(socket,200,list.toString()); return true;
+        }
         if(request.equals("GET /backup HTTP/1.1")) {
             int count=Backup.export(app);
             if(count<0) { reply(socket,500,"Backup failed"); return true; }
             reply(socket,200,new String(java.nio.file.Files.readAllBytes(Backup.file(app).toPath()),StandardCharsets.UTF_8)); return true;
         }
-        if(request.equals("POST /key HTTP/1.1") || request.equals("POST /restore HTTP/1.1")) {
+        if(request.equals("POST /key HTTP/1.1") || request.equals("POST /restore HTTP/1.1")
+                || request.equals("POST /launch HTTP/1.1") || request.equals("POST /text HTTP/1.1")
+                || request.equals("POST /pointer HTTP/1.1") || request.equals("POST /cursor HTTP/1.1")
+                || request.equals("POST /voice HTTP/1.1") || request.equals("POST /screen-touch HTTP/1.1")
+                || request.equals("POST /screen-stop HTTP/1.1")) {
             int size;
             try { size=Integer.parseInt(headers.get("content-length")); } catch(Exception e) { size=0; }
             if(size<=0 || size>65536 || headers.containsKey("transfer-encoding")) { reply(socket,413,"Invalid size"); return true; }
             byte[] data=new byte[size]; new DataInputStream(in).readFully(data);
             if(request.equals("POST /key HTTP/1.1")) {
                 String key=new String(data,StandardCharsets.US_ASCII);
-                if(!Arrays.asList("3","4","19","20","21","22","23","66","67").contains(key)) { reply(socket,400,"Invalid key"); return true; }
-                try(Adb adb=Adb.connect(app,3000,null)) { adb.shell("input keyevent "+key); }
+                if(!Arrays.asList("3","4","7","8","9","10","11","12","13","14","15","16","19","20","21","22","23","24","25","66","67","164","166","167","231","284").contains(key)) { reply(socket,400,"Invalid key"); return true; }
+                try(Adb adb=Adb.connect(app,3000,null)) {
+                    if(key.equals("284")) adb.shell("am start -n app.winstonpub.tv/.HomeActivity -a android.intent.action.ALL_APPS");
+                    else adb.shell("input keyevent "+key);
+                }
+                catch(Exception e) { reply(socket,503,"Remote unavailable"); return true; }
+            } else if(request.equals("POST /launch HTTP/1.1")) {
+                String key=new String(data,StandardCharsets.US_ASCII);
+                String pkg;
+                switch(key) {
+                    case "youtube": pkg="com.google.android.youtube.tv"; break;
+                    case "rutube": pkg="ru.rutube.app"; break;
+                    case "ivi": pkg="ru.ivi.client"; break;
+                    case "kinopoisk": pkg="ru.kinopoisk.tv"; break;
+                    default:
+                        if(!HomeApps.shelfPackages(app).contains(key) || !key.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")) {
+                            reply(socket,400,"Invalid app"); return true;
+                        }
+                        pkg=key; break;
+                }
+                try {
+                    Intent launch=HomeApps.launchIntent(app.getPackageManager(),pkg);
+                    if(launch==null) { reply(socket,404,"App not installed"); return true; }
+                    app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch(RuntimeException e) { reply(socket,503,"Launch failed"); return true; }
+            } else if(request.equals("POST /screen-stop HTTP/1.1")) {
+                main.post(()->ScreenIndicator.stop(app));
+            } else if(request.equals("POST /screen-touch HTTP/1.1")) {
+                try {screenTouch(new String(data,StandardCharsets.US_ASCII));}
+                catch(Exception e) {reply(socket,503,"Touch unavailable");return true;}
+            } else if(request.equals("POST /voice HTTP/1.1")) {
+                String text=new String(data,StandardCharsets.UTF_8).trim();
+                if(text.isEmpty() || text.length()>200 || text.matches("(?s).*[\\p{Cntrl}].*")) {
+                    reply(socket,400,"Invalid text");return true;
+                }
+                try {if(!voiceText(text)) {reply(socket,409,"No focused text field");return true;}}
+                catch(Exception e) {reply(socket,503,"Voice input unavailable");return true;}
+            } else if(request.equals("POST /cursor HTTP/1.1")) {
+                String value=new String(data,StandardCharsets.US_ASCII);
+                if(!value.equals("on") && !value.equals("off")) {reply(socket,400,"Invalid cursor");return true;}
+                try {cursor(value.equals("on"));}
+                catch(Exception e) {reply(socket,503,"Cursor permission unavailable");return true;}
+            } else if(request.equals("POST /pointer HTTP/1.1")) {
+                String value=new String(data,StandardCharsets.US_ASCII);
+                if(!value.matches("-?[0-9]{1,3},-?[0-9]{1,3},[01]")) { reply(socket,400,"Invalid pointer"); return true; }
+                String[] parts=value.split(",");
+                int dx=Integer.parseInt(parts[0]),dy=Integer.parseInt(parts[1]);
+                if(Math.abs(dx)>500 || Math.abs(dy)>500) { reply(socket,400,"Invalid pointer"); return true; }
+                try { movePointer(dx,dy,parts[2].equals("1")); }
+                catch(Exception e) { reply(socket,503,"Pointer unavailable"); return true; }
+            } else if(request.equals("POST /text HTTP/1.1")) {
+                String text=new String(data,StandardCharsets.US_ASCII);
+                if(!text.matches("[a-zA-Z0-9 ., _-]{1,200}")) { reply(socket,400,"Invalid text"); return true; }
+                try(Adb adb=Adb.connect(app,3000,null)) { adb.shell("input text '"+text.replace(" ","%s")+"'"); }
                 catch(Exception e) { reply(socket,503,"Remote unavailable"); return true; }
             } else {
                 File staged=new File(app.getFilesDir(),"restore-pending.json");

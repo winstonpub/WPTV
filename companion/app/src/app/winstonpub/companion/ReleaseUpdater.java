@@ -16,7 +16,7 @@ import java.net.*;
 import java.util.*;
 
 final class ReleaseUpdater {
-    static final String REPOSITORY = ""; // Set by tools/configure-releases.py before building.
+    static final String REPOSITORY = "winstonpub/WPTV"; // Set by tools/configure-releases.py before building.
     static final String ASSET = "WPTVCompanion.apk";
     private static boolean checking;
     private static final long INTERVAL = 12 * 60 * 60 * 1000L;

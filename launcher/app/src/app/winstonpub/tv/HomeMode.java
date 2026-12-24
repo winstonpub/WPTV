@@ -1506,7 +1506,6 @@ final class HomeMode {
         // higher priority takes the Home button from ours (packages the TV lacks are skipped).
         String googleHome = packageOf(GOOGLE_HOME);
         if (!googleHome.equals(homePkg)) out.add(googleHome);
-        if (TV_LAUNCHER.equals(homePkg)) out.add(TV_RECOMMENDATIONS);
         String dreamPkg = packageOf(dream);
         // screensaver=false keeps the TV's own screensaver: then it stays on.
         if (Config.SCREENSAVER && dreamPkg != null && !dreamPkg.equals(PKG) && !dreamPkg.equals(homePkg)) out.add(dreamPkg);
@@ -1634,7 +1633,7 @@ final class HomeMode {
      */
     private static void regrantWatch(Context c, Adb adb) {
         Prefs.reload();   // Home Settings saves from :home
-        if (!Prefs.topContent().equals(Prefs.TOP_CONTINUE) || WatchNext.allowed(c)) return;
+        if (WatchNext.allowed(c)) return;
         try {
             grantWatch(c, adb);
         } catch (IOException e) {

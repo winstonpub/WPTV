@@ -258,10 +258,11 @@ final class Prefs {
     /** Picks per tab on the home screen: 3 (as it always was) up to Recs.MAX_CARDS. */
     static int cards() {
         SharedPreferences prefs = sp();
-        if (!prefs.getBoolean("cards20Migrated", false)) {
-            prefs.edit().putInt("cards", 20).putBoolean("cards20Migrated", true).apply();
+        if (!prefs.getBoolean("cards10Migrated", false)) {
+            int old = prefs.getInt("cards", 20);
+            prefs.edit().putInt("cards", old == 20 ? 10 : old).putBoolean("cards10Migrated", true).apply();
         }
-        return Math.max(3, Math.min(Recs.MAX_CARDS, prefs.getInt("cards", 20)));
+        return Math.max(3, Math.min(Recs.MAX_CARDS, prefs.getInt("cards", 10)));
     }
 
     static void setCards(int n) { put("cards", n); }
@@ -440,8 +441,9 @@ final class Prefs {
      *  remote's app-switch key) or "home" (those, and pressing Home twice). The top button is its own choice (Top Buttons). */
     static String recents() {
         String v = sp().getString("recents", "off");
-        return v.equals("drawer") || v.equals("home") ? v : "off";
+        return v.equals("home") || v.equals("twice") ? "twice" : "off";
     }
+
 
     static void setRecents(String v) { put("recents", v); }
 
@@ -467,6 +469,8 @@ final class Prefs {
 
     static boolean weather() { return sp().getBoolean("weather", true); }
     static void setWeather(boolean on) { put("weather", on); }
+    static boolean calendarWidget(){return sp().getBoolean("calendarWidget",true);}
+    static void setCalendarWidget(boolean on){put("calendarWidget",on);}
     /** The weather card's forecast: "hours" (the next 6 hours) or "days" (the next 5 days). */
     static String forecast() { return "days".equals(sp().getString("forecast", "hours")) ? "days" : "hours"; }
     static void setForecast(String v) { put("forecast", v); }
@@ -481,8 +485,20 @@ final class Prefs {
     static boolean homeAssistant() { return sp().getBoolean("homeAssistant", false); }
     static void setHomeAssistant(boolean on) { put("homeAssistant", on); }
 
-    static boolean quotes() { return sp().getBoolean("quotes", Config.SHOW_CRYPTO); }
-    static void setQuotes(boolean on) { put("quotes", on); }
+    static boolean kinoriumWidget(){return sp().getBoolean("kinoriumWidget",true);}
+    static void setKinoriumWidget(boolean on){put("kinoriumWidget",on);}
+    static boolean showKinoriumWidget(){return kinoriumWidget() && !kinoriumNick().isEmpty();}
+
+    static int rightWidget(){return 6;}
+    static int lowerWidgets(){return sp().getInt("dashboardWidgets",20)&20;}
+    static int widgetSize(int id){return Math.max(1,Math.min(3,sp().getInt("widgetSize"+id,2)));}
+    static int widgetOrder(int id){return sp().getInt("widgetOrder"+id,id==3?0:id==5?1:id==7?2:3);}
+    static void setWidgetSize(int id,int size){put("widgetSize"+id,size);}
+    static void setWidgetOrder(int id,int order){put("widgetOrder"+id,order);}
+    static void setWidget(int id,boolean below){
+        if(below && (id==3 || id==5))put("dashboardWidgets",lowerWidgets()^(1<<(id-1)));
+        else put("rightWidget",id);
+    }
 
     /** Your photos (Photos, sent from a computer) on the screensaver and behind the home screen, once imported. */
     static boolean photos() { return sp().getBoolean("photos", true); }
@@ -534,17 +550,6 @@ static void setPhoneWallpaper(boolean on) { put("phoneWallpaper", on); }
         version++;
     }
 
-    static boolean coin(int i) { return sp().getBoolean("coin" + i, i < 3); }
-    static int selectedCoins() {
-        int n = 0;
-        for (int i = 0; i < HomeData.COINS.length; i++) if (coin(i)) n++;
-        return n;
-    }
-    static void setCoin(int i, boolean on) {
-        if (on && !coin(i) && selectedCoins() >= 5) return;
-        put("coin" + i, on);
-    }
-
     static int previewReadability = -1;
     static int saverReadability() {
         return Math.max(0, Math.min(3, previewReadability >= 0 ? previewReadability : sp().getInt("saverReadability", 1)));
@@ -560,18 +565,11 @@ static void setPhoneWallpaper(boolean on) { put("phoneWallpaper", on); }
     static void setSaverIdleSeconds(int seconds) { put("saverIdleSeconds", seconds); }
     static boolean saverDate() { return sp().getBoolean("saverDate", true); }
     static boolean saverWeather() { return sp().getBoolean("saverWeather", true); }
-    static boolean saverRates() { return sp().getBoolean("saverRates", true); }
     static boolean saverCaption() { return sp().getBoolean("saverCaption", true); }
     static void setSaverClock(boolean v) { put("saverClock", v); }
     static void setSaverDate(boolean v) { put("saverDate", v); }
     static void setSaverWeather(boolean v) { put("saverWeather", v); }
-    static void setSaverRates(boolean v) { put("saverRates", v); }
     static void setSaverCaption(boolean v) { put("saverCaption", v); }
-
-    /** A coin row's own unit: "USD" shows it in dollars (Binance's USDT) while the other rows keep the TV's
-     *  currency (#486). Empty is the default: the TV's currency, as it was before this setting existed. */
-    static String coinUnit(int i) { return sp().getString("coinunit" + i, ""); }
-    static void setCoinUnit(int i, String unit) { put("coinunit" + i, unit); }
 
     /**
      * Also list the TV's own system apps (Settings, Files, the manufacturer's apps) in All Apps and the shelf editor.

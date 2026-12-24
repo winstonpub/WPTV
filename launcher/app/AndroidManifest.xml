@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.winstonpub.tv"
-    android:versionCode="102"
-    android:versionName="0.23">
+    android:versionCode="165"
+    android:versionName="0.28">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- Updates from GitHub's releases (Updates): Android's installer still asks before each one. -->
     <!-- "Continue watching": what you left half-way in your apps, from Android TV's own Watch Next list. -->
+    <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <!-- Yandex TV: its source player opens an HDMI port only for apps holding this (a "normal" permission, granted at
          install); the standard passthrough request there goes to Yandex's channel player, which plays the antenna. -->
@@ -31,6 +32,10 @@
          returns null). The shelf and streaming apps, the live TV apps and, through the <intent>, every TV app
          (for "All Apps"). -->
     <queries>
+        <package android:name="ru.yandex.androidkeyboard" />
+        <package android:name="com.liskovsoft.leankeyboard" />
+        <package android:name="com.EdS.LeanKeyboardF" />
+        <package android:name="com.simplekeyboardtv.ime" />
         <intent><action android:name="android.service.dreams.DreamService" /></intent>
         <package android:name="org.videolan.vlc" />
         <package android:name="org.courville.nova" />
@@ -53,8 +58,6 @@
         <package android:name="com.example.tiktokxsleppify" />
         <package android:name="com.fgl27.twitch" />
         <package android:name="org.localsend.localsend_app" />
-        <package android:name="com.m3u.tv" />
-        <package android:name="me.zhanghai.android.files" />
         <package android:name="org.xbmc.kodi" />
         <package android:name="app.fluffy" />
         <package android:name="io.github.romanvht.byedpi" />
@@ -176,6 +179,7 @@
         android:networkSecurityConfig="@xml/network_security_config">
         <provider android:name=".ReleaseProvider" android:authorities="app.winstonpub.tv.release" android:exported="false" android:grantUriPermissions="true" />
 
+
         <!-- The TV API of CVTE boards (#577): the sources the drawer lists and switches. required="false", so the
              APK still installs on a TV that does not have it, where CvteSources.firmwarePresent() keeps the CVTE
              path off and today's behaviour stands. -->
@@ -227,6 +231,7 @@
             android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".SpeedTestActivity" android:process=":home"
             android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name=".WidgetSettingsActivity" android:process=":home" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".IptvPlaylistsActivity" android:process=":home"
             android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <provider
@@ -258,7 +263,7 @@
         <activity android:name=".YoutubeGate" android:process=":home"
             android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity
-            android:name=".HomeActivity"
+            android:name=".HomeActivity" android:banner="@drawable/wptv_launcher_banner"
             android:process=":home"
             android:exported="true"
             android:label="WPTV"
@@ -332,6 +337,19 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
             android:theme="@style/WinstonPubTV.Panel" />
 
+        <activity android:name=".KeyboardSettingsActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <receiver android:name=".VoiceTextReceiver" android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <service android:name=".WptvKeyboardService"
+            android:label="@string/keyboard_name"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/wptv_keyboard" />
+        </service>
         <service
             android:name=".Screensaver"
             android:process=":home"

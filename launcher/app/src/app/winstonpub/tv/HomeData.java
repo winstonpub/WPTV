@@ -31,34 +31,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Optional crypto prices (Binance, every 5 min) and weather/sunrise/sunset (Open-Meteo, every 30 min), cached
- * so the screen opens with numbers. Only fetched while the home screen or the screensaver is visible (the screen asks).
- * Neither source needs a key. Location and currency come from config.properties.
+ * Weather, sunrise and sunset from Open-Meteo, cached for the home screen and screensaver.
  */
 final class HomeData {
-    static final String[] COINS = {"USD", "EUR", "CNY", "GBP", "JPY", "CHF", "INR", "TRY", "AED", "KZT", "BYN"};
-    static final String[] COIN_NAMES = {"Доллар США", "Евро", "Китайский юань", "Британский фунт", "Японская иена", "Швейцарский франк", "Индийская рупия", "Турецкая лира", "Дирхам ОАЭ", "Казахстанский тенге", "Белорусский рубль"};
-    static boolean dollarRow() { return false; }
-    static boolean dollarsApart(Context c) { return false; }
-    static boolean unitUsd(int i) { return false; }
-    static int coinCount() { return active().length; }
-    private static int activeVersion = -1;
-    private static int[] activeRows = new int[0];
-    static int[] active() {
-        if (activeVersion == Prefs.version) return activeRows;
-        int[] rows = new int[COINS.length];
-        int count = 0;
-        if (Prefs.quotes()) for (int i = 0; i < COINS.length && count < 5; i++) if (Prefs.coin(i)) rows[count++] = i;
-        activeRows = java.util.Arrays.copyOf(rows, count);
-        activeVersion = Prefs.version;
-        return activeRows;
-    }
-    static String coinName(int i) { return Ui.tr(COIN_NAMES[i]); }
-
     // Both forecasts in one answer, the next 48 hours and today plus 5 days: Home Settings → Forecast switches without
     // asking again, and offline too.
     private static final String WEATHER_QUERY = "&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,weather_code"
-            + "&hourly=temperature_2m,weather_code,is_day&timezone=auto&forecast_days=6&forecast_hours=48";
+            + "&hourly=temperature_2m,weather_code,is_day&timezone=auto&forecast_days=16&forecast_hours=48";
 
     private static String weatherPlace() {
         return Prefs.latitude() + "," + Prefs.longitude();
@@ -67,14 +46,12 @@ final class HomeData {
     private static String weatherUrl() {
         return "https://api.open-meteo.com/v1/forecast?latitude=" + Prefs.latitude() + "&longitude=" + Prefs.longitude() + WEATHER_QUERY;
     }
-    private static final long PRICES_EVERY = 5 * 60_000L, WEATHER_EVERY = 30 * 60_000L;
+    private static final long WEATHER_EVERY = 30 * 60_000L;
     interface Listener { void onData(); }
 
-    /** Settings changed (city, coins): fetch again now. */
+    /** The city or forecast settings changed. */
     void settingsChanged() {
-        pricesAt = 0;
         weatherAt = 0;
-        pricesFailedAt = 0;
         weatherFailedAt = 0;
     }
 
@@ -93,56 +70,12 @@ final class HomeData {
         return (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
     }
 
-    /**
-     * Binance.com refuses the US (HTTP 451); Binance.US answers the same call in dollars. data-api.binance.vision is
-     * Binance's own address for public market data, with Binance.com's pairs on another domain and certificate chain: it
-     * answers where a network blocks or intercepts api.binance.com (a TCL and a Mi Box on one network: "Trust anchor for
-     * certification path not found", #375). A refusal skips it: the US keeps Binance.US's dollars.
-     */
-    private static final String VISION = "https://data-api.binance.vision", US = "https://api.binance.us";
-    private static final String[] PRICE_HOSTS = {"https://api.binance.com", VISION, US};
-
-    private static final String RATES_URL = "https://www.cbr.ru/scripts/XML_daily.asp";
-
-    /** Official rubles per one unit, including currencies published with a larger nominal. */
-    private static double[] parseRates(String xml) throws Exception {
-        if (xml.contains("<!DOCTYPE")) throw new IOException("Unexpected XML document");
-        org.xmlpull.v1.XmlPullParser parser = android.util.Xml.newPullParser();
-        parser.setInput(new java.io.StringReader(xml));
-        double[] rates = new double[COINS.length];
-        java.util.Arrays.fill(rates, Double.NaN);
-        String code = "";
-        double nominal = 0, value = 0;
-        for (int event = parser.getEventType(); event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; event = parser.next()) {
-            if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
-                String tag = parser.getName();
-                if (tag.equals("Valute")) { code = ""; nominal = 0; value = 0; }
-                else if (tag.equals("CharCode")) code = parser.nextText().trim();
-                else if (tag.equals("Nominal")) nominal = Double.parseDouble(parser.nextText().trim());
-                else if (tag.equals("Value")) value = Double.parseDouble(parser.nextText().trim().replace(',', '.'));
-            } else if (event == org.xmlpull.v1.XmlPullParser.END_TAG && parser.getName().equals("Valute") && nominal > 0) {
-                for (int i = 0; i < COINS.length; i++) if (COINS[i].equals(code)) rates[i] = value / nominal;
-            }
-        }
-        for (double rate : rates) if (!Double.isFinite(rate) || rate <= 0) throw new IOException("Incomplete currency rates");
-        return rates;
-    }
-
-    private void applyRates(String current, String previous) throws Exception {
-        double[] rates = parseRates(current), before = previous == null ? null : parseRates(previous);
-        for (int i = 0; i < rates.length; i++) {
-            prices[i] = rates[i];
-            changes[i] = before == null ? Double.NaN : (rates[i] / before[i] - 1) * 100;
-        }
-    }
-
-    private static String previousRatesUrl() {
-        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.US);
-        format.setTimeZone(TimeZone.getTimeZone("Europe/Moscow"));
-        return RATES_URL + "?date_req=" + format.format(new java.util.Date(System.currentTimeMillis() - 86400000L));
-    }
-
     static final class Weather {
+        static final class Day {
+            final double high,low; final int code;
+            Day(double high,double low,int code){this.high=high;this.low=low;this.code=code;}
+        }
+        final java.util.Map<String,Day> forecast=new java.util.HashMap<>();
         double temp = Double.NaN, max = Double.NaN, min = Double.NaN;
         int code = -1;
         boolean isDay = true;
@@ -166,36 +99,21 @@ final class HomeData {
         return instance;
     }
 
-    final double[] prices = emptyRates();
-    /** 24 h change (%), in the same order. */
-    final double[] changes = emptyRates();
-    private static double[] emptyRates() {
-        double[] result = new double[COINS.length];
-        java.util.Arrays.fill(result, Double.NaN);
-        return result;
-    }
-    volatile long pricesAt, weatherAt;
+    volatile long weatherAt;
     volatile Weather weather = new Weather();
 
     private final SharedPreferences cache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<>();
-    private volatile boolean fetchingPrices, fetchingWeather;
-    private volatile long pricesFailedAt, weatherFailedAt;
+    private volatile boolean fetchingWeather;
+    private volatile long weatherFailedAt;
     /** The city of the forecast in memory: another process (ScreensaverAlone) can see the city change under it. */
     private volatile String weatherFor = "";
 
     private HomeData(Context c) {
         cache = c.getSharedPreferences("homedata", Context.MODE_PRIVATE);
         try {
-            if (Prefs.quotes()) {
-                String current = cache.getString("rubRates", null);
-                if (current != null) {
-                    applyRates(current, cache.getString("rubPrevious", null));
-                    pricesAt = cache.getLong("rubRatesAt", 0);
-                }
-            }
             String w = cache.getString("weather", null);
             // The cached forecast is for the city it was fetched for; another city means fetch again.
             if (w != null && weatherPlace().equals(cache.getString("weatherPlace", ""))) {
@@ -210,8 +128,7 @@ final class HomeData {
             ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
             if (cm != null) cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
-                    if (pricesFailedAt == 0 && weatherFailedAt == 0) return;
-                    pricesFailedAt = 0;
+                    if (weatherFailedAt == 0) return;
                     weatherFailedAt = 0;
                     main.postDelayed(HomeData.this::refreshIfStale, 2000);
                 }
@@ -228,29 +145,6 @@ final class HomeData {
     void refreshIfStale() {
         long now = System.currentTimeMillis();
         // A negative age (the TV's clock went back) counts as stale: otherwise the data would freeze.
-        if (!fetchingPrices && Prefs.quotes() && (now - pricesAt > PRICES_EVERY || now < pricesAt) && !failedRecently(pricesFailedAt, now)) {
-            fetchingPrices = true;
-            io.execute(() -> {
-                try {
-                    String body = get(RATES_URL);
-                    String previous = null;
-                    try {
-                        previous = get(previousRatesUrl());
-                        parseRates(previous);
-                    } catch (Exception ignored) { previous = null; }
-                    applyRates(body, previous);
-                    pricesAt = System.currentTimeMillis();
-                    cache.edit().putString("rubRates", body).putString("rubPrevious", previous)
-                            .putLong("rubRatesAt", pricesAt).apply();
-                    notifyListeners();
-                } catch (Exception e) {
-                    pricesFailedAt = System.currentTimeMillis();
-                    AppLog.w("prices: " + e.getMessage());
-                } finally {
-                    fetchingPrices = false;
-                }
-            });
-        }
         boolean moved = !weatherPlace().equals(weatherFor);
         if (!fetchingWeather && (moved || now - weatherAt > WEATHER_EVERY || now < weatherAt) && !failedRecently(weatherFailedAt, now)) {
             fetchingWeather = true;
@@ -317,8 +211,10 @@ final class HomeData {
         JSONArray dates = daily.getJSONArray("time"), highs = daily.getJSONArray("temperature_2m_max"),
                 lows = daily.getJSONArray("temperature_2m_min"), codes = daily.optJSONArray("weather_code");
         long now = System.currentTimeMillis();
-        for (int i = 0; codes != null && i < dates.length() && w.days.size() < 5; i++) {
+        for (int i = 0; codes != null && i < dates.length(); i++) {
             String date = dates.getString(i);
+            w.forecast.put(date,new Weather.Day(highs.optDouble(i),lows.optDouble(i),codes.optInt(i,-1)));
+            if(w.days.size()>=5)continue;
             // Only days that haven't started at the city: today, and past days in a forecast kept offline, are left out.
             if (localTime(date + "T12:00", zone) - 12 * 3600_000L <= now) continue;
             w.days.add(localTime(date + "T12:00", TimeZone.getDefault()));   // its noon on the TV's clock: named right anywhere
@@ -400,44 +296,6 @@ final class HomeData {
         return Ui.locale();
     }
 
-    /** 4.15M · 580.4k · 21.0k · 1.04k · 5.61 (as short as possible; the dollar always with cents). */
-    static String price(double v) {
-        return compact(v);
-    }
-
-    /** 4.15M · 416.3k · 12.2k · 1.04k · 531 · 5.05: abbreviated, for the price row on the home screen. */
-    static String compact(double v) {
-        if (Double.isNaN(v)) return "—";
-        java.math.BigDecimal rounded = java.math.BigDecimal.valueOf(v).setScale(2, java.math.RoundingMode.CEILING);
-        return String.format(locale(), "%.2f", rounded);
-    }
-
-    /**
-     * $108,234 · $185.20 · R$ 581.234 · 74 264 € (cents only below a thousand), in the configured currency, with the
-     * symbol and spaces where the language puts them.
-     */
-    static String brl(double v) {
-        return money(v, currencySymbol());
-    }
-
-    /** A coin row's price in its own unit: dollars where the row says so, the TV's currency elsewhere (#486). */
-    static String coinPrice(int i, double v) {
-        return compact(v);
-    }
-
-    private static String money(double v, String symbol) {
-        if (Double.isNaN(v)) return symbol + "—";
-        return Ui.once("money" + symbol, v, () -> {
-            DecimalFormat f = (DecimalFormat) NumberFormat.getCurrencyInstance(locale());
-            DecimalFormatSymbols s = f.getDecimalFormatSymbols();
-            s.setCurrencySymbol(symbol.trim());   // our symbols: ICU would write "US$" outside the US
-            f.setDecimalFormatSymbols(s);
-            f.setMinimumFractionDigits(v >= 1000 ? 0 : 2);
-            f.setMaximumFractionDigits(v >= 1000 ? 0 : 2);
-            return f.format(v);
-        });
-    }
-
     /** The weather in words, from Open-Meteo's WMO code. */
     static String condition(int code, boolean day) {
         if (code < 0) return "";
@@ -458,22 +316,10 @@ final class HomeData {
         return Ui.trf("H:{max}", "max", degrees(wx.max)) + space + Ui.trf("L:{min}", "min", degrees(wx.min));
     }
 
-    private static String currencySymbol() { return "₽"; }
 
     /** Open-Meteo returns Celsius by default. */
     static String degrees(double v) {
         return Double.isNaN(v) ? "—" : Math.round(v) + "°C";
-    }
-
-    /** "+1.2%" / "−0.8%" (a real minus sign); "+1,2 %" in the languages that space the percent sign. */
-    static String change(double v) {
-        if (Double.isNaN(v)) return "";
-        return Ui.once("change", v, () -> {
-            NumberFormat f = NumberFormat.getPercentInstance(locale());
-            f.setMinimumFractionDigits(1);
-            f.setMaximumFractionDigits(1);
-            return (v >= 0 ? "+" : "−") + f.format(Math.abs(v) / 100);
-        });
     }
 
     static String hour(long at) {
@@ -494,12 +340,5 @@ final class HomeData {
         return Ui.once("weekdayName", at, () -> new SimpleDateFormat("EEEE", Ui.locale()).format(new java.util.Date(at)));
     }
 
-    /** How long ago the data was fetched, if it's stale (no internet): "12 min ago". */
-    static String staleness(long at, long every) {
-        if (at == 0) return "";
-        long age = System.currentTimeMillis() - at;
-        if (age < every * 2) return "";
-        long minutes = age / 60_000;
-        return minutes < 60 ? Ui.trf("{n} min ago", "n", minutes) : Ui.trf("{n} h ago", "n", minutes / 60);
-    }
+
 }

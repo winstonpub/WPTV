@@ -102,6 +102,7 @@ public final class YoutubeGate extends Activity {
                 launched=true;
                 YoutubeSession.markLaunched(startedHere);
                 startActivity(i);
+                if(target==null)YoutubeSession.observe(this);
                 if (id!=null && target==null) YoutubePicks.opened(this,id,title==null ? id : title);
                 return;
             } catch (RuntimeException ignored) {

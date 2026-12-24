@@ -24,6 +24,34 @@ import java.util.Set;
  */
 final class WatchNext {
     private WatchNext() {}
+    static volatile boolean hasAlpaca;
+    static List<Recs.Pick> recommendations(Context c, String kind) {
+        String pkg = "kp_recs".equals(kind) ? "ru.kinopoisk.tv" :
+            "youtube_recs".equals(kind) ? "com.google.android.youtube.tv" : "cc.alcopa.tv";
+        return forPackage(c,pkg);
+    }
+    static List<Recs.Pick> forPackage(Context c,String pkg) {
+        List<Recs.Pick> out = new ArrayList<>();
+        ContentResolver cr = c.getContentResolver();
+        try (Cursor channels = cr.query(TvContract.Channels.CONTENT_URI,
+                new String[]{"_id","package_name","display_name"},null,null,null)) {
+             while (channels != null && channels.moveToNext()) {
+                if (!pkg.equals(channels.getString(1))) continue;
+                try (Cursor rows = cr.query(TvContract.buildPreviewProgramsUriForChannel(channels.getLong(0)),
+                        new String[]{"_id","title","poster_art_uri","thumbnail_uri","intent_uri"},null,null,"weight DESC")) {
+                    while (rows != null && rows.moveToNext() && out.size()<30) {
+                        Recs.Pick p=new Recs.Pick();
+                        p.id=rows.getInt(0); p.title=rows.getString(1); p.artUrl=rows.getString(2);
+                        if(p.artUrl==null) p.artUrl=rows.getString(3);
+                        p.link=rows.getString(4); p.pkg=pkg; p.kind="provider";
+                        p.meta=channels.getString(2); p.premiere=true; p.backdrop=pkg+"-"+p.id+"-"+java.util.Objects.hashCode(p.artUrl)+".jpg";
+                        if(p.title!=null && p.link!=null) out.add(p);
+                    }
+                }
+            }
+        } catch(RuntimeException e) { AppLog.w("TV recommendations: "+e); }
+        return out;
+    }
 
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
     /** Declared by apps that write the TV's lists (apps can also write their own rows and Watch Next without it). */
@@ -41,6 +69,7 @@ final class WatchNext {
         String app;                     // the app's name, for the card's details line
         long duration, position, engaged;
         String intent;
+        boolean youtubeSearch;
         Recs.Pick ratingPick;
         final Uri pictureUri;
         final String pictureKey, bannerKey;
@@ -101,6 +130,47 @@ final class WatchNext {
         return pkg == null ? 0 : c.getSharedPreferences(OPENED, Context.MODE_PRIVATE).getLong(pkg, 0);
     }
 
+    // Use only an actual unfinished session from the YouTube app. Opening a clip is not proof of playback.
+    private static volatile Item youtubeItem;
+    static void captureYoutube(Context c) {
+        String pkg="com.google.android.youtube.tv";
+
+        try {
+            android.media.session.MediaSessionManager manager=c.getSystemService(android.media.session.MediaSessionManager.class);
+            if(manager==null)return;
+            for(android.media.session.MediaController controller:manager.getActiveSessions(NowPlaying.component(c))){
+                if(!pkg.equals(controller.getPackageName()))continue;
+                android.media.MediaMetadata meta=controller.getMetadata();
+                android.media.session.PlaybackState state=controller.getPlaybackState();
+                if(meta==null || state==null || (state.getState()!=android.media.session.PlaybackState.STATE_PAUSED
+                        && state.getState()!=android.media.session.PlaybackState.STATE_PLAYING)) continue;
+                long duration=meta.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
+                long pos=state.getPosition();
+                if(duration<30000 || pos<0)continue;
+                if(state.getState()==android.media.session.PlaybackState.STATE_PLAYING && state.getLastPositionUpdateTime()>0)
+                    pos+=Math.max(0,android.os.SystemClock.elapsedRealtime()-state.getLastPositionUpdateTime())*state.getPlaybackSpeed();
+                android.media.MediaDescription description=meta.getDescription();
+                String id=description.getMediaId();
+                Uri uri=description.getMediaUri();
+                if(uri!=null && uri.isHierarchical() && uri.getQueryParameter("v")!=null)id=uri.getQueryParameter("v");
+                if(description.getTitle()==null)continue;
+                if(pos>=duration-2000){
+                    if(youtubeItem!=null && youtubeItem.title.contentEquals(description.getTitle()))youtubeItem=null;
+                    continue;
+                }
+                if(pos<3000)continue;
+                boolean direct=id!=null && id.matches("[A-Za-z0-9_-]{11}");
+                Item item=new Item(pkg,null,direct?"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg":null);
+                item.title=description.getTitle().toString();
+                item.duration=duration; item.position=pos; item.engaged=System.currentTimeMillis();
+                if(direct)item.intent="https://www.youtube.com/watch?v="+id; else {item.episode="Поиск по названию"; item.youtubeSearch=true;}
+                youtubeItem=item; return;
+            }
+        } catch(SecurityException ignored) {
+            // Notification access is optional and is never enabled here.
+        } catch(RuntimeException e) { AppLog.w("YouTube session unavailable"); }
+    }
+
     static boolean allowed(Context c) {
         return c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
@@ -124,6 +194,11 @@ final class WatchNext {
                 }
                 all.addAll(rows);
             }
+        }
+        if(NowPlaying.allowed(c)){
+            Item saved=youtubeItem;
+            if(saved!=null && System.currentTimeMillis()-saved.engaged<86400000L
+                    && all.stream().noneMatch(i->saved.pkg.equals(i.pkg))) all.add(saved);
         }
         Set<String> off = Prefs.watchOff(), hidden = Prefs.watchHidden();
         if (!plex.watching.isEmpty()) {
@@ -234,6 +309,11 @@ final class WatchNext {
         }
     }
 
+    private static boolean isContinueName(String name){
+        String n=name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ");
+        for(String label:CHANNEL_NAMES) if(n.equals(label)||n.startsWith(label+" ")||n.endsWith(" "+label))return true;
+        return false;
+    }
     private static List<Long> continueChannels(ContentResolver cr, String self) {
         List<Long> ids = new ArrayList<>();
         try (Cursor cur = cr.query(TvContract.Channels.CONTENT_URI,
@@ -245,7 +325,7 @@ final class WatchNext {
             int pkg = cur.getColumnIndex(TvContract.Channels.COLUMN_PACKAGE_NAME);
             while (cur.moveToNext()) {
                 String n = name < 0 ? null : cur.getString(name), p = pkg < 0 ? null : cur.getString(pkg);
-                if (n != null && CHANNEL_NAMES.contains(n.trim().toLowerCase(Locale.ROOT)) && !self.equals(p)) {
+                if (n != null && isContinueName(n) && !self.equals(p)) {
                     ids.add(cur.getLong(id));
                 }
             }
@@ -280,6 +360,7 @@ final class WatchNext {
         try (Cursor cur = cr.query(uri, projection.toArray(new String[0]), null, null, order)) {
             if (cur == null) return out;
             while (cur.moveToNext()) {
+
                 if ("0".equals(text(cur, TvContract.WatchNextPrograms.COLUMN_BROWSABLE))) continue;
                 // Saved for later, not something you're in the middle of.
                 if (number(cur, TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE)

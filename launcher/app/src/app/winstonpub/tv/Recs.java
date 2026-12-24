@@ -214,6 +214,7 @@ final class Recs {
     private final KinopoiskTop kpTop;
     private final KinoriumPremieres premieres;
     private final CatalogPicks catalogs;
+    private final ServiceCatalogs serviceCatalogs;
     private final YoutubePicks youtube;
     private final SharedPreferences cache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -246,6 +247,7 @@ final class Recs {
         kpTop = new KinopoiskTop(c);
         premieres = new KinoriumPremieres(c);
         catalogs = new CatalogPicks(c);
+        serviceCatalogs = new ServiceCatalogs(c);
         youtube = new YoutubePicks(c);
         cache = c.getSharedPreferences("recs", Context.MODE_PRIVATE);
         byName = readByName(c);
@@ -395,8 +397,11 @@ final class Recs {
 
     /** This hour's Prefs.cards(), movies only ("movie") or shows only ("tv"); null = both (the home screen tabs). */
     List<Pick> now(String kind) {
+        if ("kp_recs".equals(kind) || "youtube_recs".equals(kind) || "alpaca_recs".equals(kind))
+            return WatchNext.recommendations(context, kind);
         if (kind!=null && kind.startsWith("youtube_")) return youtube.now(kind.substring(8));
         if (kind!=null && kind.startsWith("catalog_")) return catalogs.now(kind);
+        if (ServiceCatalogs.supports(kind)) return serviceCatalogs.now(kind);
         if ("premiere_world".equals(kind) || "premiere_ru".equals(kind) || "premiere_online".equals(kind)) return premieres.now(kind);
         if ("kp_top_movie".equals(kind) || "kp_top_tv".equals(kind)) return kpTop.now("kp_top_tv".equals(kind));
         if ("kp_anime".equals(kind)) return KinopoiskAnime.now();
@@ -583,7 +588,7 @@ final class Recs {
     }
 
     void forceCatalogRefresh() {
-        publicPicks.invalidate(); premieres.invalidate(); catalogs.invalidate(); youtube.invalidate();
+        publicPicks.invalidate(); premieres.invalidate(); catalogs.invalidate(); serviceCatalogs.invalidate(); youtube.invalidate();
         kinopoisk.invalidate(); kpTop.invalidate();
         listAt=0; failedAt=0;
         refreshIfStale();
@@ -593,6 +598,7 @@ final class Recs {
     void refreshIfStale() {
         premieres.refresh(this::notifyListeners);
         catalogs.refresh(this::notifyListeners);
+        serviceCatalogs.refresh(this::notifyListeners);
         youtube.refresh(this::notifyListeners);
         kpTop.refresh(this::notifyListeners);
         kinopoisk.refresh(this::notifyListeners);
@@ -1215,7 +1221,11 @@ final class Recs {
         Set<String> seen = new HashSet<>();
         out.add(new String[]{"catalog-ivi","Иви"});
         out.add(new String[]{"catalog-apple","Apple TV"});
-        out.add(new String[]{"catalog-youtube","YouTube"});
+        out.add(new String[]{"catalog-kinorium","Кинориум"});
+        out.add(new String[]{"catalog-alpac","Alpac"});
+        for(int i=0;i<ServiceCatalogs.IDS.length;i++)
+            out.add(new String[]{"catalog-"+ServiceCatalogs.IDS[i],ServiceCatalogs.NAMES[i]});
+
         for (String[] s : SERVICES) {
             if (HomeApps.launchIntent(c.getPackageManager(), s[2]) != null && seen.add(s[1])) out.add(new String[] {s[1], SERVICE_NAME.get(s[1])});
         }
@@ -1528,7 +1538,9 @@ final class Recs {
             boolean forLight = light;
             int level = blur;
             // Backdrop.make may recycle its input, so build the card first.
-            Poster poster = p.videoId!=null ? new Poster(b.copy(Bitmap.Config.ARGB_8888, false))
+            boolean servicePoster=p.backdrop.startsWith("service-");
+            Poster poster = servicePoster ? new Poster(Backdrop.card(b,336,464,0))
+                    : "provider".equals(p.kind) && !"cc.alcopa.tv".equals(p.pkg) ? new Poster(Backdrop.card(b,640,360,0)) : p.videoId!=null ? new Poster(b.copy(Bitmap.Config.ARGB_8888, false))
                     : forLight ? (p.artUrl == null ? loadPoster(p)
                     : new Poster(Backdrop.card(b, Backdrop.TALL_W, Backdrop.TALL_H, 0))) : null;
             Bitmap publicWide = p.artUrl == null ? null : publicWide(b);
@@ -1541,7 +1553,14 @@ final class Recs {
                 images.put(p.backdrop, backdrop);
                 if (poster != null) posters.put(p.backdrop, poster);
                 while (images.size() > (forLight ? 16 : 4)) images.remove(images.keySet().iterator().next());
-                posters.keySet().retainAll(images.keySet());
+                if(!servicePoster) {
+                    java.util.Iterator<String> it=posters.keySet().iterator();
+                    while(it.hasNext()){
+                        String key=it.next();
+                        if(!key.startsWith("service-") && !images.containsKey(key))it.remove();
+                    }
+                }
+                while(posters.size()>32)posters.remove(posters.keySet().iterator().next());
             }
             notifyListeners();
         } catch (IOException | RuntimeException | OutOfMemoryError e) {

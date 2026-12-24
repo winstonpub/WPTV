@@ -38,8 +38,6 @@ final class AppCatalog {
         new Entry("Steam Link","com.valvesoftware.steamlink","Трансляция игр с компьютера","https://media.steampowered.com/steamlink/android/latest/steamlink-android.apk","","direct"),
         github("SmartTube","org.smarttube.stable","Клиент YouTube для ТВ","yuliskov/SmartTube","SmartTube_stable_.*_universal\\.apk"),
         new Entry("SmartTwitchTV","com.fgl27.twitch","Клиент Twitch для ТВ","https://api.github.com/repos/fgl27/SmartTwitchTV/releases/latest","SmartTV_twitch_.*\\.apk","githubUnknown"),
-        github("M3U Android","com.m3u.tv","IPTV · M3U и программа передач","realOxy/M3UAndroid",".*_universal\\.apk"),
-        github("Material Files","me.zhanghai.android.files","Файловый менеджер","zhanghai/MaterialFiles","app-release-universal\\.apk"),
         new Entry("Kodi","org.xbmc.kodi","Медиацентр","https://mirrors.kodi.tv/releases/android/","","kodi"),
         github("LocalSend","org.localsend.localsend_app","Передача файлов","localsend/localsend","LocalSend-.*-android-(arm32v7|arm64v8|x64)\\.apk")
     };

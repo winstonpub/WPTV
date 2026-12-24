@@ -94,7 +94,6 @@ final class Backup {
         if (!settings.has("temperature") && !Prefs.temperature().equals("auto")) settings.put("temperature", Prefs.temperature());
         if (!settings.has("theme") && !Prefs.theme().equals("auto")) settings.put("theme", Prefs.theme());
         if (!settings.has("hideAnimation") && Config.HIDE_ANIMATION) settings.put("hideAnimation", true);
-        if (!settings.has("quotes") && !Config.SHOW_CRYPTO) settings.put("quotes", false);
         String hidden = Prefs.hideServices();
         if (!settings.has("servicesOff") && !hidden.isEmpty()
                 && BackupRules.ok("servicesOff", hidden, null, 0, 0)) settings.put("servicesOff", hidden);
