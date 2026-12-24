@@ -269,6 +269,11 @@ final class CompanionLink {
         try(Adb adb=Adb.connect(app,5000,null)) {
             raw=adb.execBytes("screencap -p",64*1024*1024).toByteArray();
         }
+        // Some TV firmware prints a diagnostic line before the PNG on stdout.
+        // BitmapFactory requires the PNG signature at the start of the buffer.
+        int offset=pngOffset(raw);
+        if(offset<0) throw new IOException("Screen capture did not return a PNG");
+        if(offset!=0) raw=java.util.Arrays.copyOfRange(raw,offset,raw.length);
         BitmapFactory.Options bounds=new BitmapFactory.Options();
         bounds.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(raw,0,raw.length,bounds);
@@ -282,6 +287,18 @@ final class CompanionLink {
         try {bitmap.compress(Bitmap.CompressFormat.JPEG,70,jpeg);} finally {bitmap.recycle();}
         lastScreen=jpeg.toByteArray();screenAt=android.os.SystemClock.elapsedRealtime();
         return lastScreen;
+    }
+
+    static int pngOffset(byte[] data) {
+        byte[] signature={(byte)0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a};
+        int end=Math.min(data.length-signature.length-8,4096);
+        for(int i=0;i<=end;i++) {
+            int j=0;
+            while(j<signature.length && data[i+j]==signature[j]) j++;
+            if(j==signature.length && data[i+12]=='I' && data[i+13]=='H'
+                    && data[i+14]=='D' && data[i+15]=='R') return i;
+        }
+        return -1;
     }
     private static void replyImage(Socket socket,byte[] image) throws IOException {
         OutputStream out=socket.getOutputStream();
