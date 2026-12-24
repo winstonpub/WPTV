@@ -39,6 +39,9 @@ final class Glyph extends Drawable {
             } else {
                 line(c, 12, 3, 12, 16); line(c, 7, 11, 12, 16, 17, 11);
             }
+        } else if ("update".equals(kind)) {
+            c.drawArc(4,4,20,20,35,250,false,p);
+            line(c, 15, 3, 19, 5, 17, 9);
         } else if ("kinorium".equals(kind)) {
             c.drawCircle(12,12,9,p);
             line(c, 9, 7, 9, 17); line(c, 16, 7, 9, 12, 16, 17);

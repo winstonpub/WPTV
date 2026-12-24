@@ -148,6 +148,12 @@ public final class MainActivity extends Activity {
         restore.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json"); startActivityForResult(i,11);});
         copies.addView(restore);
+        space(box, 16);
+        Button updates = styledButton("Проверить обновления", false);
+        icon(updates, "update", 0xffb7a3f4);
+        updates.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        updates.setOnClickListener(v -> ReleaseUpdater.check(this, true));
+        box.addView(updates);
         setConnection(false);
         space(box, 14);
         TextView note = label(box, "Передача защищена TLS. При ручном подключении сравните отпечатки ТВ и телефона.", 12);

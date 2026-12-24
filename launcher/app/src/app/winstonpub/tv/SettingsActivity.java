@@ -1441,7 +1441,7 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("Import settings"));
             l.add(Ui.tr("TMDB key"));
             l.add(Ui.tr("Watchmode key"));
-            l.add(Ui.tr("Updates"));
+            l.add("Проверить обновления WPTV");
             l.add(Ui.tr("Accent color"));
             l.add("Стиль выделения");
             l.add("Источник рейтинга");
@@ -2137,39 +2137,14 @@ public class SettingsActivity extends Activity {
          * check does, so one process writes the state; this screen reads it in poll.
          */
         private void updateNow() {
-            Context c = getContext();
-            updates = Updates.state(c);
-            long now = System.currentTimeMillis();
-            if (Updates.ready(updates, installed)) {
-                if (now - installAskedAt < 5000) return;   // Android's installer is on its way
-                installAskedAt = now;
-                ModeJob.schedule(c, ModeJob.INSTALL, "", 0);
-            } else {
-                if (Updates.busy(updates) || checkAsked()) return;
-                checkAskedAt = now;
-                ModeJob.schedule(c, ModeJob.UPDATE, "", 0);
-            }
-            handler.removeCallbacks(poll);
-            handler.postDelayed(poll, 500);
-            invalidate();
-            spoken.focusMoved();
+            ReleaseUpdater.check(activity, true);
         }
 
-        /** OK asked for a check that hasn't started yet (the job writes "checking" as it starts). */
-        private boolean checkAsked() {
-            long now = System.currentTimeMillis();
-            return now - checkAskedAt < 10_000 && updates.optLong("at") < checkAskedAt;
-        }
+        private boolean checkAsked() { return false; }
 
-        /** The Updates row: what the last check found, or "Checking…" from OK until the check starts. */
-        private String updatesValue() {
-            return checkAsked() ? Ui.tr("Checking…") : Updates.summary(updates, installed);
-        }
+        private String updatesValue() { return "Проверить"; }
 
-        /** A check or an install on its way or under way: poll reads the file more often. */
-        private boolean updating() {
-            return Updates.busy(updates) || System.currentTimeMillis() - Math.max(checkAskedAt, installAskedAt) < 10_000;
-        }
+        private boolean updating() { return false; }
 
         // MARK: - TMDB key (from a phone through KeyPage's QR code, or typed with the remote)
 
@@ -3218,8 +3193,7 @@ public class SettingsActivity extends Activity {
                     : screen == HOME_SETTINGS && from + focus == exportRow() ? Ui.tr("OK saves your choices to a file. No keys go in it.")
                     : screen == HOME_SETTINGS && from + focus == importRow() ? Ui.tr("OK restores your choices from that file.")
                     : screen == HOME_SETTINGS && (from + focus == keyRow() || from + focus == watchmodeRow()) ? Ui.tr("OK: send it from your phone, or type it.")
-                    : screen == HOME_SETTINGS && from + focus == updatesRow() ? (Updates.ready(updates, installed)
-                    ? Ui.tr("OK installs it; Android asks first.") : Ui.tr("OK checks for a new version."))
+                    : screen == HOME_SETTINGS && from + focus == updatesRow() ? "OK — проверить обновления WPTV на GitHub"
                     : "OK — выбрать     Назад — вернуться"), LIST_X * k + 30 * k, hy, hint);
             if (keys) {
                 c.drawText(RemoteKeys.KTC ? Ui.tr("Netflix, YouTube and Prime Video: the TV itself controls those buttons.")
