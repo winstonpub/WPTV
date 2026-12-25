@@ -35,6 +35,10 @@ final class ButtonGestures {
             p.single = config.optString("single", "");
             p.twice = config.optString("double", "");
             p.hold = config.optString("long", "");
+            if(p.single.equals("none")) p.single="";
+            if(p.twice.equals("none")) p.twice="";
+            if(p.hold.equals("none")) p.hold="";
+            if(p.single.isEmpty() && p.twice.isEmpty() && p.hold.isEmpty()) return false;
             presses.put(id, p);
             if (!p.hold.isEmpty()) {
                 p.timer = () -> {

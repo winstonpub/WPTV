@@ -26,8 +26,11 @@ public class ButtonMapperActivity extends SettingsPageActivity {
     private static final String[] GESTURES = {"Одинарное нажатие", "Двойное нажатие", "Долгое нажатие"};
     private static final String[] FIELDS = {"single", "double", "long"};
     private static final String[] ACTIONS = {"Ничего", "Открыть приложение", "Домой", "Назад", "Недавние приложения",
-            "Настройки Android", "Громче", "Тише", "Без звука", "Воспроизведение / пауза", "Следующий трек", "Предыдущий трек"};
-    private static final String[] IDS = {"none", "app", "home", "back", "recents", "settings", "up", "down", "mute", "play", "next", "previous"};
+            "Настройки Android", "Громче", "Тише", "Без звука", "Воспроизведение", "Пауза", "Следующий трек", "Предыдущий трек", "Действие WPTV"};
+    private static final String[] IDS = {"none", "app", "home", "back", "recents", "settings", "up", "down", "mute", "start", "pause", "next", "previous", "wptv"};
+    private static final String[] WPTV_NAMES = {"Предпросмотр заставки", "Приложения",
+            "Открыть магазин WPTV", "Настройки главного экрана WPTV"};
+    private static final String[] WPTV_IDS = {"wptv:saver", "wptv:apps", "wptv:store", "wptv:settings"};
     @Override public void onCreate(Bundle b) { super.onCreate(b); render(); }
     @Override protected void onResume() { super.onResume(); if (!capturing) render(); }
     @Override protected void onPause() {
@@ -92,7 +95,7 @@ public class ButtonMapperActivity extends SettingsPageActivity {
         button("Другая кнопка",()->capture(""));
         section("Назначенные кнопки");
         List<String> keys=new ArrayList<>(); maps.keys().forEachRemaining(keys::add); Collections.sort(keys);
-        for(String id:keys) button(name(id),()->edit(id),true);
+        for(String id:keys) button(name(id)+" · "+summary(maps.optJSONObject(id)),()->edit(id),true);
         if(keys.isEmpty()) {
             TextView hint=new TextView(this); hint.setText("Пока нет назначений. Добавьте кнопку и нажмите её на пульте.");
             hint.setTextColor(0xffb5c5ce); hint.setTextSize(17); layout.addView(hint);
@@ -170,27 +173,66 @@ public class ButtonMapperActivity extends SettingsPageActivity {
     }
     private void edit(String id) {
         JSONObject item = maps.optJSONObject(id);
-        String[] choices = new String[4];
+        String[] choices = new String[5];
         for (int i = 0; i < 3; i++) choices[i] = GESTURES[i] + " — " + actionName(item == null ? "" : item.optString(FIELDS[i], ""));
-        choices[3] = "Удалить назначение";
+        choices[3] = "Переименовать";
+        choices[4] = "Удалить назначение";
         new AlertDialog.Builder(this).setTitle(name(id)).setItems(choices, (d, at) -> {
-            if (at == 3) { maps.remove(id); ButtonMap.save(this, maps); render(); return; }
+            if (at == 4) { maps.remove(id); ButtonMap.save(this, maps); render(); return; }
+            if (at == 3) { rename(id); return; }
             chooseAction(id, at);
         }).setNegativeButton("Готово", (d,w) -> render()).show();
     }
+    private String summary(JSONObject item) {
+        if(item==null) return "Не назначено";
+        java.util.ArrayList<String> actions=new java.util.ArrayList<>();
+        for(int i=0;i<FIELDS.length;i++) {
+            String value=item.optString(FIELDS[i],"");
+            if(!value.isEmpty() && !value.equals("none"))
+                actions.add((i==0?"1×":i==1?"2×":"Удержание")+": "+actionName(value));
+        }
+        return actions.isEmpty()?"Не назначено":android.text.TextUtils.join(" · ",actions);
+    }
+    private void rename(String id) {
+        EditText field=new EditText(this);
+        field.setSingleLine(); field.setHint("Название кнопки"); field.setText(name(id));
+        field.selectAll();
+        new AlertDialog.Builder(this).setTitle("Переименовать кнопку").setView(field)
+            .setNegativeButton("Отмена",(d,w)->edit(id)).setPositiveButton("Сохранить",(d,w)->{
+                String label=field.getText().toString().trim();
+                if(!label.isEmpty()) try {
+                    JSONObject item=maps.optJSONObject(id);
+                    if(item!=null) {item.put("label",label.substring(0,Math.min(64,label.length()))); ButtonMap.save(this,maps);}
+                    if(id.equals(pendingId)) {pendingId=""; pendingLabel="";}
+                } catch(Exception e) {Toast.makeText(this,"Не удалось сохранить",Toast.LENGTH_SHORT).show();}
+                render(); edit(id);
+            }).show();
+    }
     private String actionName(String action) {
+        if(action.startsWith("shortcut:")) return "Приложения";
+        for(int i=0;i<WPTV_IDS.length;i++) if(WPTV_IDS[i].equals(action)) return WPTV_NAMES[i];
+        if(action.equals("play")) return "Воспроизведение / пауза";
         if (action.startsWith("app:")) {
-            try { return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(action.substring(4), 0)).toString(); }
-            catch (Exception e) { return action.substring(4); }
+            return applicationName(action.substring(4));
         }
         for (int i=0;i<IDS.length;i++) if (IDS[i].equals(action)) return ACTIONS[i];
         return "Ничего";
     }
+    private String applicationName(String pkg) {
+        try {return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}
+        catch(Exception e) {return pkg;}
+    }
     private void chooseAction(String id, int field) {
         new AlertDialog.Builder(this).setTitle(GESTURES[field]).setItems(ACTIONS, (d, at) -> {
             if (IDS[at].equals("app")) chooseApp(id, field);
+            else if (IDS[at].equals("wptv")) chooseWptv(id,field);
             else save(id, field, IDS[at]);
         }).setNegativeButton("Назад", (d,w) -> edit(id)).show();
+    }
+    private void chooseWptv(String id,int field) {
+        new AlertDialog.Builder(this).setTitle("Действие WPTV").setItems(WPTV_NAMES,(d,at)->{
+            save(id,field,WPTV_IDS[at]);
+        }).setNegativeButton("Назад",(d,w)->chooseAction(id,field)).show();
     }
     private void chooseApp(String id, int field) {
         List<String[]> apps = HomeApps.launchable(this);
@@ -205,7 +247,7 @@ public class ButtonMapperActivity extends SettingsPageActivity {
             JSONObject item = maps.optJSONObject(id);
             if (item == null) item = new JSONObject();
             if (id.equals(pendingId) && !pendingLabel.isEmpty()) item.put("label", pendingLabel);
-            item.put(FIELDS[field], action);
+            item.put(FIELDS[field], action.equals("none")?"":action);
             // An empty mapping leaves the button to Android.
             if (item.optString("single").isEmpty() && item.optString("double").isEmpty() && item.optString("long").isEmpty()) maps.remove(id);
             else maps.put(id, item);

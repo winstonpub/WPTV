@@ -70,7 +70,15 @@ final class SecureTransport {
     }
     static String fingerprint(KeyStore ks) throws Exception { return hash(ks.getCertificate("local").getEncoded()); }
     // A null pin is used ONLY to display the certificate fingerprint before manual verification.
-    static SSLContext client(final String pin) throws Exception {
+    private static String cachedPin;
+    private static SSLContext cachedClient;
+    static synchronized SSLContext client(final String pin) throws Exception {
+        if(pin!=null && pin.equals(cachedPin) && cachedClient!=null) return cachedClient;
+        SSLContext ssl=createClient(pin);
+        if(pin!=null) {cachedPin=pin;cachedClient=ssl;}
+        return ssl;
+    }
+    private static SSLContext createClient(final String pin) throws Exception {
         X509TrustManager tm=new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
             public void checkClientTrusted(X509Certificate[] c,String a) throws CertificateException { throw new CertificateException(); }

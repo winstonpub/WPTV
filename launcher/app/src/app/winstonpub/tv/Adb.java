@@ -255,6 +255,26 @@ final class Adb implements Closeable {
     ByteArrayOutputStream execBytes(String command,int limit) throws IOException {
         return commandBytes("exec:",command,limit);
     }
+
+    /** Copies a fixed, caller-selected binary command to a live stream until it closes. */
+    void execStream(String command, OutputStream target) throws IOException {
+        socket.setSoTimeout(0);
+        int local=nextLocalId++;
+        send(OPEN,local,0,("exec:"+command+"\0").getBytes(StandardCharsets.UTF_8));
+        int remote=0;
+        while(true) {
+            Message m=read();
+            if(m.arg1!=local) continue;
+            if(m.command==OKAY) remote=m.arg0;
+            else if(m.command==WRTE) {
+                target.write(m.data); target.flush();
+                send(OKAY,local,m.arg0,null);
+            } else if(m.command==CLSE) {
+                if(remote==0 && m.arg0==0) throw new IOException("ADB refused stream");
+                send(CLSE,local,m.arg0,null); return;
+            }
+        }
+    }
     private ByteArrayOutputStream commandBytes(String service,String command,int limit) throws IOException {
         int local = nextLocalId++;
         send(OPEN, local, 0, (service + command + "\0").getBytes(StandardCharsets.UTF_8));

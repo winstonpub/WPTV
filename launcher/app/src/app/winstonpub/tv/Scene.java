@@ -245,14 +245,13 @@ final class Scene {
             }
             return;
         }
-        liquid.setFloatUniform("center", r.centerX(), r.centerY());
-        liquid.setFloatUniform("halfSize", r.width() / 2, r.height() / 2);
-        liquid.setFloatUniform("radius", Math.min(radius, Math.min(r.width(), r.height()) / 2));
-        liquid.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, tintAlpha);
-        liquid.setFloatUniform("lift", lift);
-        liquid.setFloatUniform("band", Math.max(1, band));
-        liquid.setFloatUniform("refraction", refraction);
-        liquid.setFloatUniform("specular", specular);
+        liquidState.geometry(liquid,r,radius,false);
+        liquidState.colors(liquid,tint,tintAlpha);
+        liquidState.lift(liquid,lift);
+        float b=Math.max(1,band);
+        if(liquidState.band!=b) {liquid.setFloatUniform("band",b);liquidState.band=b;}
+        if(liquidState.refraction!=refraction) {liquid.setFloatUniform("refraction",refraction);liquidState.refraction=refraction;}
+        if(liquidState.specular!=specular) {liquid.setFloatUniform("specular",specular);liquidState.specular=specular;}
         liquidPaint.setAlpha(Math.round(255 * Math.min(1, alpha)));
         c.drawRect(r.left - 1, r.top - 1, r.right + 1, r.bottom + 1, liquidPaint);
         liquidPaint.setAlpha(255);
@@ -293,8 +292,46 @@ final class Scene {
         return imageFrost ? frostImage : null;
     }
 
+    // RuntimeShader invalidates its native shader on uniform writes. Keep the last values
+    // for each shader and only send uniforms that actually changed.
+    private final UniformState glassState=new UniformState(), liquidState=new UniformState();
+    private static final class UniformState {
+        float cx=Float.NaN,cy,hw,hh,radius,top,invX,invY,depthX,depthY,depthZ,depthW;
+        int tint,glow;
+        float tintAlpha=Float.NaN,glowAlpha=Float.NaN,lift=Float.NaN,body=Float.NaN;
+        float band=Float.NaN,refraction=Float.NaN,specular=Float.NaN;
+        void geometry(RuntimeShader shader,RectF r,float rad,boolean full) {
+            float x=r.centerX(),y=r.centerY(),w=r.width()/2,h=r.height()/2;
+            if(cx!=x || cy!=y) {shader.setFloatUniform("center",x,y);cx=x;cy=y;}
+            if(hw!=w || hh!=h || Float.isNaN(invX)) {
+                shader.setFloatUniform("halfSize",w,h);hw=w;hh=h;
+                if(full) {
+                    invX=1/Math.max(w,1);invY=1/Math.max(h,1);
+                    shader.setFloatUniform("invHalf",invX,invY);
+                    float inner=Math.min(w,h);
+                    depthX=1/Math.max(inner*.6f,1);depthY=Math.min(24,inner*.5f);
+                    depthZ=1/Math.max(inner*.9f,1);depthW=1/Math.max(r.height(),1);
+                    shader.setFloatUniform("depth",depthX,depthY,depthZ,depthW);
+                } else invX=0;
+            }
+            float clipped=full?rad:Math.min(rad,Math.min(r.width(),r.height())/2);
+            if(radius!=clipped) {shader.setFloatUniform("radius",clipped);radius=clipped;}
+            if(full && top!=r.top) {shader.setFloatUniform("top",r.top);top=r.top;}
+        }
+        void colors(RuntimeShader shader,int color,float alpha) {
+            if(tintAlpha!=alpha || tint!=color) {
+                shader.setFloatUniform("tint",Color.red(color)/255f,Color.green(color)/255f,Color.blue(color)/255f,alpha);
+                tint=color;tintAlpha=alpha;
+            }
+        }
+        void lift(RuntimeShader shader,float value) {
+            if(lift!=value) {shader.setFloatUniform("lift",value);lift=value;}
+        }
+    }
+
     /** Offset (px) of the layer that will draw glass, if it was moved on screen without being redrawn. */
     void setOffset(float x, float y) {
+        if(offX==x && offY==y) return;
         offX = x;
         offY = y;
         if (glass != null) glass.setFloatUniform("offset", x, y);
@@ -352,17 +389,14 @@ final class Scene {
             c.drawRoundRect(r, radius, radius, flatRim);
             return;
         }
-        float hw = r.width() / 2, hh = r.height() / 2, inner = Math.min(hw, hh);
-        glass.setFloatUniform("center", r.centerX(), r.centerY());
-        glass.setFloatUniform("halfSize", hw, hh);
-        glass.setFloatUniform("invHalf", 1 / Math.max(hw, 1), 1 / Math.max(hh, 1));
-        glass.setFloatUniform("radius", radius);
-        glass.setFloatUniform("top", r.top);
-        glass.setFloatUniform("depth", 1 / Math.max(inner * 0.6f, 1), Math.min(24, inner * 0.5f), 1 / Math.max(inner * 0.9f, 1), 1 / Math.max(r.height(), 1));
-        glass.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, tintAlpha);
-        glass.setFloatUniform("glow", Color.red(glow) / 255f, Color.green(glow) / 255f, Color.blue(glow) / 255f, glowAlpha);
-        glass.setFloatUniform("lift", lift);
-        glass.setFloatUniform("body", body);
+        glassState.geometry(glass,r,radius,true);
+        glassState.colors(glass,tint,tintAlpha);
+        if(glassState.glow!=glow || glassState.glowAlpha!=glowAlpha) {
+            glass.setFloatUniform("glow",Color.red(glow)/255f,Color.green(glow)/255f,Color.blue(glow)/255f,glowAlpha);
+            glassState.glow=glow;glassState.glowAlpha=glowAlpha;
+        }
+        glassState.lift(glass,lift);
+        if(glassState.body!=body) {glass.setFloatUniform("body",body);glassState.body=body;}
         glassPaint.setAlpha(Math.round(255 * Math.min(1, alpha)));
         c.drawRect(r.left - 1, r.top - 1, r.right + 1, r.bottom + 1, glassPaint);
         glassPaint.setAlpha(255);

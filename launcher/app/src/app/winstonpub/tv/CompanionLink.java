@@ -158,6 +158,7 @@ final class CompanionLink {
                 InetAddress peer=socket.getInetAddress();
                 if(!peer.isSiteLocalAddress() && !peer.isLoopbackAddress()) {socket.close(); continue;}
                 socket.setSoTimeout(20000);
+                socket.setTcpNoDelay(true);
                 try {
                     clients.execute(()->{
                         try(Socket owned=socket) {receive(owned);}
@@ -260,7 +261,29 @@ final class CompanionLink {
         }
     }
 
+    /** Authenticated, persistent pointer channel. Small moves never start an ADB shell. */
+    private void pointerStream(Socket socket,InputStream input) throws Exception {
+        ensureOverlay();
+        main.post(()->CursorOverlay.show(app));
+        OutputStream out=socket.getOutputStream();
+        out.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        socket.setSoTimeout(30000);
+        DataInputStream packets=new DataInputStream(input);
+        try {
+            while(true) {
+                int dx=packets.readShort(),dy=packets.readShort(),click=packets.readUnsignedByte();
+                if(Math.abs(dx)>500 || Math.abs(dy)>500 || click>1) throw new IOException("Invalid pointer packet");
+                if(click==1) movePointer(dx,dy,true);
+                else if(dx!=0 || dy!=0) main.post(()->CursorOverlay.move(app,dx,dy));
+                else main.post(()->CursorOverlay.show(app));
+            }
+        } finally {main.post(()->CursorOverlay.hide(app));}
+    }
+
     private byte[] lastScreen;
+    private final java.util.concurrent.atomic.AtomicBoolean videoBusy=new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile Adb videoAdb;
     private long screenAt;
     private synchronized byte[] screenFrame() throws Exception {
         long now=android.os.SystemClock.elapsedRealtime();
@@ -343,6 +366,35 @@ final class CompanionLink {
             catch(Exception ignored) {}
         }
         if(!authorized) { reply(socket,403,"Not paired"); return false; }
+        if(request.equals("GET /pointer-stream HTTP/1.1")) {
+            try {pointerStream(socket,in);} catch(Exception e) {AppLog.w("Pointer stream: "+e.getClass().getSimpleName());}
+            return true;
+        }
+        if(request.equals("GET /screen-video HTTP/1.1")) {
+            if(!videoBusy.compareAndSet(false,true)) { reply(socket,409,"Video already active"); return true; }
+            try(Adb adb=Adb.connect(app,5000,null)) {
+                videoAdb=adb;
+                OutputStream out=socket.getOutputStream();
+                out.write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: video/avc\r\nCache-Control: no-store\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                main.post(()->ScreenIndicator.viewing(app));
+                boolean compact="720".equals(headers.get("x-wptv-video-mode"));
+                String rate=headers.get("x-wptv-video-bitrate");
+                String bitrate="4000000";
+                if(!compact) {
+                    if("8".equals(rate)) bitrate="8000000";
+                    else if("12".equals(rate)) bitrate="12000000";
+                    else if("20".equals(rate)) bitrate="20000000";
+                    else if("4".equals(rate)) bitrate="4000000";
+                    else bitrate="8000000";
+                }
+                adb.execStream(compact
+                    ? "screenrecord --output-format=h264 --size 1280x720 --bit-rate 4000000 --time-limit 180 -"
+                    : "screenrecord --output-format=h264 --size 1920x1080 --bit-rate "+bitrate+" --time-limit 180 -",out);
+            } catch(Exception e) { AppLog.w("Screen video: "+e.getClass().getSimpleName()); }
+            finally {videoAdb=null;videoBusy.set(false);main.post(()->ScreenIndicator.stop(app));}
+            return true;
+        }
         if(request.equals("GET /screen HTTP/1.1")) {
             try {
                 ensureOverlay();
@@ -420,6 +472,7 @@ final class CompanionLink {
                     app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } catch(RuntimeException e) { reply(socket,503,"Launch failed"); return true; }
             } else if(request.equals("POST /screen-stop HTTP/1.1")) {
+                Adb stream=videoAdb;if(stream!=null) stream.close();
                 main.post(()->ScreenIndicator.stop(app));
             } else if(request.equals("POST /screen-touch HTTP/1.1")) {
                 try {screenTouch(new String(data,StandardCharsets.US_ASCII));}

@@ -994,7 +994,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // Not on Android 8 to 11: on older GPUs (a Mi Box 3's Mali-450) redrawing and compositing a big layer on every
         // frame cost more than drawing straight to the screen (measured: focus on the picks 33 → 12 ms a frame, the
         // drawer 19 → 17 ms).
-        for (View v : new View[] {heroLayer, status, platter, tiles, drawerLayer, sheetLayer}) v.setLayerType(Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE, null);
+        for (View v : new View[] {heroLayer, status, platter, tiles}) v.setLayerType(Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE, null);
+        // Full-screen overlays change frequently. Let RenderThread retain display lists
+        // without forcing a full-screen texture for each overlay.
+        drawerLayer.setLayerType(LAYER_TYPE_NONE,null);
+        sheetLayer.setLayerType(LAYER_TYPE_NONE,null);
         for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, menuLayer, toastLayer, recentLayer}) {
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);   // TalkBack reads the items (Spoken)
             addView(v);
@@ -1447,9 +1451,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     @Override public void doFrame(long frameTimeNanos) {
         if (!running) return;
-        if (WptvTools.eco(getContext()) && lastNanos != 0 && frameTimeNanos-lastNanos < 33000000L) {
-            Choreographer.getInstance().postFrameCallback(this); return;
-        }
         float dt = lastNanos == 0 ? 1 / 60f : Math.min(0.05f, (frameTimeNanos - lastNanos) / 1e9f);
         lastNanos = frameTimeNanos;
         long up = SystemClock.uptimeMillis();
@@ -1520,10 +1521,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (clockMode()) heroLayer.invalidate();
         }
 
-        // Busy: something is moving, or the sheet or the drawer is open.
+        // A settled drawer or app grid needs no per-vsync work. Input and data changes call wake().
         boolean busy = tilesMoving || statusMoving || heroMoving || drawerItemsMoving || gridMoving || drawerMoving
-                || menuMoving || sheetMoving || toastFading || heroFading || bgFading || nightMoving || tintMoving || sheetOpen
-                || sheet.value > 0.001f || recentMoving || drawerOpen || drawer.value > 0.001f || toast != null || !toasts.isEmpty();
+                || menuMoving || sheetMoving || toastFading || heroFading || bgFading || nightMoving || tintMoving
+                || recentMoving || toast != null || !toasts.isEmpty();
         idle = !busy;
         if (busy) Choreographer.getInstance().postFrameCallback(this);
         else Choreographer.getInstance().postFrameCallbackDelayed(this, 1000);
@@ -3026,6 +3027,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         RectF base = drawerRects[i];
         float cx = base.centerX(), cy = base.centerY();
         cell.set(cx - base.width() * s / 2, cy - base.height() * s / 2, cx + base.width() * s / 2, cy + base.height() * s / 2);
+        // Include the focus shadow in the clipping margin.
+        if (c.quickReject(cell.left-48*k,cell.top-48*k,cell.right+48*k,cell.bottom+48*k)) return;
         float r = 20 * k * s;
         if (f > 0.01f) {
             tmp.set(cell);
@@ -3458,7 +3461,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float gridWidth = COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP;
         float left = (1920 - gridWidth) / 2 * k;
         float gridTop = GRID_TOP * k;
-        for (int i = 0; i < n; i++) {
+        int firstRow=Math.max(0,(int)Math.floor((shift-gridTop)/(GRID_ROW*k))-1);
+        int lastRow=Math.max(firstRow,(int)Math.ceil((h+shift-gridTop)/(GRID_ROW*k))+1);
+        int end=Math.min(n,(lastRow+1)*COLUMNS);
+        for (int i = firstRow*COLUMNS; i < end; i++) {
             int r = i / COLUMNS, col = i % COLUMNS;
             float y = gridTop + r * GRID_ROW * k - shift;
             if (y > h || y + GRID_ROW * k < 0) continue;

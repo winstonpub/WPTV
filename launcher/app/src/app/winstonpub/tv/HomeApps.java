@@ -958,13 +958,10 @@ final class HomeApps {
         return ShelfKeys.resolve(keys, launchable, listed, maxShelf(c)).contains(pkg);
     }
 
-    /** Installed, enabled TV apps that are not on the home screen (the TV's Settings is among them), plus our own. */
+    /** All launchable TV apps, including home-screen favorites, plus WPTV settings. */
     static List<Item> others(Context c) {
         PackageManager pm = c.getPackageManager();
         Set<String> skip = new HashSet<>();
-        // A built-in app is skipped only while it is on the shelf: one the person took off must still be listed here.
-        List<String> onShelf = shelfPackages(c);
-        skip.addAll(onShelf);
         skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
         skip.add(c.getPackageName());
         skip.addAll(HIDDEN);

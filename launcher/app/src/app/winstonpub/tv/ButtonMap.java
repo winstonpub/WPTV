@@ -65,11 +65,27 @@ final class ButtonMap {
     static String keyName(int code) { return KeyEvent.keyCodeToString(code).replace("KEYCODE_", ""); }
     static void execute(android.accessibilityservice.AccessibilityService service, String action) {
         try {
-            if (action.startsWith("app:")) {
-                String pkg = action.substring(4);
+            if (action.equals("wptv:apps") || action.startsWith("shortcut:")) {
+                service.startActivity(new Intent(service,HomeActivity.class).setAction(Intent.ACTION_ALL_APPS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            } else if (action.startsWith("app:")) {
+                String pkg = action.substring(action.indexOf(':')+1);
+                if(!pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) return;
                 Intent i = service.getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
                 if (i == null) i = service.getPackageManager().getLaunchIntentForPackage(pkg);
                 if (i != null) service.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } else if (action.equals("wptv:saver")) {
+                SaverChoices savers=SaverChoices.discover(service);
+                if(savers.selected(service)!=0) savers.preview(service);
+                else service.startActivity(new Intent(service,SettingsActivity.class)
+                        .putExtra("screensaver",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } else if (action.equals("wptv:store")) {
+                service.startActivity(new Intent(service,ApplicationsActivity.class).putExtra("storeGrid",true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } else if (action.equals("wptv:settings")) {
+                service.startActivity(new Intent(service,SettingsActivity.class).putExtra(SettingsActivity.EXTRA_SETTINGS,true)
+                        .putExtra("homeSettings",true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } else if (action.equals("home")) service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
             else if (action.equals("back")) service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
             else if (action.equals("recents")) service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS);
@@ -79,9 +95,12 @@ final class ButtonMap {
                 if (audio != null) audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
                         action.equals("up") ? AudioManager.ADJUST_RAISE : action.equals("down") ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE,
                         AudioManager.FLAG_SHOW_UI);
-            } else if (action.equals("play") || action.equals("next") || action.equals("previous")) {
+            } else if (action.equals("play") || action.equals("start") || action.equals("pause") || action.equals("next") || action.equals("previous")) {
                 AudioManager audio = (AudioManager) service.getSystemService(Context.AUDIO_SERVICE);
-                int code = action.equals("play") ? KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE : action.equals("next") ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                int code = action.equals("play") ? KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        : action.equals("start") ? KeyEvent.KEYCODE_MEDIA_PLAY
+                        : action.equals("pause") ? KeyEvent.KEYCODE_MEDIA_PAUSE
+                        : action.equals("next") ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS;
                 if (audio != null) {
                     audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
                     audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));

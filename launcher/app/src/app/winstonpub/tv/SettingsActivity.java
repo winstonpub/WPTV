@@ -93,6 +93,10 @@ public class SettingsActivity extends Activity {
         if (view == null) return;
         view.resume();
         HomeApps.whenCvteArrives(cvteArrived);
+        if(getIntent().getBooleanExtra("homeSettings",false)) {
+            getIntent().removeExtra("homeSettings");
+            view.page(SettingsView.HOME_GROUPS,0);
+        }
         // From ADB: am start -n app.winstonpub.tv/.SettingsActivity --ez screensaver true (straight to the preview).
         if (preview == null && getIntent().getBooleanExtra("screensaver", false)) {
             getIntent().removeExtra("screensaver");
@@ -858,7 +862,7 @@ public class SettingsActivity extends Activity {
         @Override public boolean dispatchTouchEvent(MotionEvent event) { return onTouchEvent(event); }
 
         private String[] mainNames() {
-            return new String[]{"Главный экран","Избранные приложения","Верхние кнопки","Входы телевизора","Кнопки пульта","Настройки Android TV","IPTV-плейлисты","Компаньон","Проверка скорости","Клавиатура WPTV"};
+            return new String[]{"Главный экран","Избранные приложения","Верхние кнопки","Входы телевизора","Кнопки пульта","Настройки Android TV","IPTV-плейлисты","Компаньон","Проверка скорости","Клавиатура WPTV","Разрешения WPTV"};
         }
         private void drawMain(Canvas c, float seconds) {
             boolean working = busy();
@@ -3470,6 +3474,9 @@ public class SettingsActivity extends Activity {
                 return;
             } else if (focus == 7) {
                 activity.startActivity(new Intent(activity, CompanionReceiverActivity.class));
+                return;
+            } else if (focus == 10) {
+                activity.startActivity(new Intent(activity, PermissionsActivity.class));
                 return;
             } else if (focus == 9) {
                 activity.startActivity(new Intent(activity, KeyboardSettingsActivity.class));

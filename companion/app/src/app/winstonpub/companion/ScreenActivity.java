@@ -21,6 +21,10 @@ import java.util.concurrent.Executors;
 /** Paired screen viewer with direct touch coordinates. */
 public final class ScreenActivity extends Activity {
     private ImageView image;
+    private SurfaceView video;
+    private volatile Surface videoSurface;
+    private volatile boolean videoShown;
+    private volatile int session;
     private LinearLayout bar;
     private TextView error;
     private String host,token,fp;
@@ -53,9 +57,22 @@ public final class ScreenActivity extends Activity {
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);setContentView(root);
+        video=new SurfaceView(this) {
+            @Override protected void onMeasure(int widthSpec,int heightSpec) {
+                int w=View.MeasureSpec.getSize(widthSpec),h=View.MeasureSpec.getSize(heightSpec);
+                if(w*9>h*16) w=h*16/9; else h=w*9/16;
+                setMeasuredDimension(w,h);
+            }
+        };
+        root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        video.getHolder().addCallback(new SurfaceHolder.Callback() {
+            public void surfaceCreated(SurfaceHolder holder) {videoSurface=holder.getSurface();}
+            public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {}
+            public void surfaceDestroyed(SurfaceHolder holder) {videoSurface=null;}
+        });
         image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         root.addView(image,new FrameLayout.LayoutParams(-1,-1));
-        image.setOnTouchListener((v,e)->touch(e));
+        root.setOnTouchListener((v,e)->touch(e));
         error=new TextView(this);error.setText("Подключение…");error.setTextColor(0xffe6eef1);
         error.setTextSize(16);root.addView(error,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -80,6 +97,22 @@ public final class ScreenActivity extends Activity {
         back.setOnClickListener(v->finish());bar.addView(back);
         TextView title=new TextView(this);title.setText("Просмотр экрана ТВ");title.setTextSize(20);
         title.setTextColor(0xffe6eef1);title.setPadding(dp(16),0,0,0);bar.addView(title);
+        TextView quality=new TextView(this);
+        int selected=getSharedPreferences("video",0).getInt("mbps",8);
+        quality.setText("   ·   "+selected+" Мбит/с");
+        quality.setTextColor(0xff70ddc9);quality.setTextSize(15);
+        quality.setContentDescription("Битрейт трансляции");
+        quality.setOnClickListener(v->{
+            String[] options={"720p · 4 Мбит/с · минимальная задержка","1080p · 4 Мбит/с","1080p · 8 Мбит/с · баланс","1080p · 12 Мбит/с","1080p · 20 Мбит/с"};
+            int[] rates={4,4,8,12,20};
+            new android.app.AlertDialog.Builder(this).setTitle("Битрейт трансляции")
+                .setItems(options,(dialog,index)->{
+                    getSharedPreferences("video",0).edit().putInt("mbps",rates[index])
+                        .putBoolean("compact",index==0).apply();
+                    recreate();
+                }).show();
+        });
+        bar.addView(quality);
         View dot=new View(this);
         GradientDrawable green=new GradientDrawable();green.setShape(GradientDrawable.OVAL);green.setColor(0xff42ed89);
         dot.setBackground(green);dot.setContentDescription("Трансляция активна");
@@ -91,8 +124,9 @@ public final class ScreenActivity extends Activity {
         immersive();showBar();
     }
     private float[] point(float x,float y) {
-        if(image.getDrawable()==null || image.getWidth()==0 || image.getHeight()==0)return null;
-        float w=image.getDrawable().getIntrinsicWidth(),h=image.getDrawable().getIntrinsicHeight();
+        if((!videoShown && image.getDrawable()==null) || image.getWidth()==0 || image.getHeight()==0)return null;
+        float w=videoShown?1920:image.getDrawable().getIntrinsicWidth();
+        float h=videoShown?1080:image.getDrawable().getIntrinsicHeight();
         float k=Math.min(image.getWidth()/w,image.getHeight()/h);
         float left=(image.getWidth()-w*k)/2f,top=(image.getHeight()-h*k)/2f;
         float nx=(x-left)/(w*k),ny=(y-top)/(h*k);
@@ -146,9 +180,52 @@ public final class ScreenActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();if(image==null)return;
-        active=true;showBar();
+        active=true;final int generation=++session;showBar();
         worker=new Thread(()->{
-            while(active && !Thread.currentThread().isInterrupted()) {
+            while(active && session==generation && !Thread.currentThread().isInterrupted()) {
+                Surface surface=videoSurface;
+                if(surface==null || !surface.isValid()) {
+                    try {Thread.sleep(100);} catch(InterruptedException e){break;}
+                    continue;
+                }
+                boolean compact=getSharedPreferences("video",0).getBoolean("compact",false);
+                for(int mode=compact?1:0;mode<2 && active && session==generation;mode++) {
+                final java.util.concurrent.atomic.AtomicBoolean displayed=new java.util.concurrent.atomic.AtomicBoolean();
+                HttpURLConnection stream=null;
+                try {
+                    stream=SecureTransport.connection("https://"+host+"/screen-video",fp);current=stream;
+                    stream.setRequestProperty("X-Winston-Token",token);
+                    stream.setRequestProperty("X-WPTV-Video-Mode",mode==0?"1080":"720");
+                    stream.setRequestProperty("X-WPTV-Video-Bitrate",String.valueOf(
+                        getSharedPreferences("video",0).getInt("mbps",8)));
+                    stream.setConnectTimeout(4000);stream.setReadTimeout(10000);
+                    if(stream.getResponseCode()!=200) throw new java.io.IOException();
+                    try(InputStream in=stream.getInputStream()) {
+                        new AvcViewer(mode==0?1920:1280,mode==0?1080:720).play(in,surface,new AvcViewer.State() {
+                            public boolean running() {return active && session==generation && videoSurface==surface && surface.isValid();}
+                            public void firstFrame() {
+                                displayed.set(true);
+                                runOnUiThread(()->{if(active && session==generation){
+                                    videoShown=true;image.setVisibility(View.INVISIBLE);error.setVisibility(View.GONE);
+                                }});
+                            }
+                        });
+                    }
+                } catch(Exception ignored) {
+                    // Older TVs may lack screenrecord AVC; keep the snapshot path available.
+                } finally {
+                    current=null;if(stream!=null)stream.disconnect();
+                }
+                if(displayed.get()) break;
+                }
+                if(!active || session!=generation) break;
+                if(videoShown) {
+                    videoShown=false;
+                    runOnUiThread(()->{if(active && session==generation)image.setVisibility(View.VISIBLE);});
+                    continue;
+                }
+                // Legacy fallback for a TV or companion that cannot start AVC.
+                while(active && session==generation && !Thread.currentThread().isInterrupted()) {
                 HttpURLConnection c=null;
                 try {
                     c=SecureTransport.connection("https://"+host+"/screen",fp);current=c;
@@ -170,12 +247,13 @@ public final class ScreenActivity extends Activity {
                     if(active)runOnUiThread(()->{if(active){error.setText("Нет кадра · проверьте подключение");error.setVisibility(View.VISIBLE);}});
                 } finally {current=null;if(c!=null)c.disconnect();}
                 try {Thread.sleep(1200);} catch(InterruptedException e){break;}
+                }
             }
         },"screen-viewer");worker.start();
     }
     @Override public void onBackPressed(){finish();}
     @Override protected void onPause() {
-        active=false;handler.removeCallbacksAndMessages(null);
+        active=false;++session;videoShown=false;handler.removeCallbacksAndMessages(null);
         HttpURLConnection c=current;if(c!=null)c.disconnect();
         if(worker!=null)worker.interrupt();
         if(host!=null && token!=null && fp!=null)post("/screen-stop","stop");

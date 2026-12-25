@@ -27,6 +27,7 @@ public final class RemoteActivity extends Activity {
     private String host,token,fp;
     private RemoteView remote;
     private boolean resumed;
+    private PointerChannel pointer;
     private final Handler cursorHandler=new Handler(Looper.getMainLooper());
     private final Runnable cursorHeartbeat=new Runnable() {
         public void run() {
@@ -38,9 +39,9 @@ public final class RemoteActivity extends Activity {
     };
     private void updateCursor() {
         cursorHandler.removeCallbacks(cursorHeartbeat);
+        if(pointer!=null){pointer.close();pointer=null;}
         if(!resumed || remote==null) return;
-        if(remote.touchpad) cursorHandler.post(cursorHeartbeat);
-        else send("/cursor","off");
+        if(remote.touchpad) pointer=new PointerChannel(host,token,fp);
     }
     @Override protected void onResume() {
         super.onResume();resumed=true;
@@ -48,8 +49,14 @@ public final class RemoteActivity extends Activity {
     }
     @Override protected void onPause() {
         resumed=false;cursorHandler.removeCallbacks(cursorHeartbeat);
-        if(remote!=null && remote.touchpad) send("/cursor","off");
+        if(pointer!=null){pointer.close();pointer=null;}
         super.onPause();
+    }
+    @Override public void onBackPressed() {
+        if(remote!=null && remote.touchpad) {
+            remote.touchpad=false;updateCursor();remote.invalidate();return;
+        }
+        super.onBackPressed();
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -322,8 +329,8 @@ public final class RemoteActivity extends Activity {
                 line(c,170,201,180,191,190,201);line(c,170,401,180,411,190,401);
                 line(c,82,292,73,301,82,310);line(c,278,292,287,301,278,310);
             }else{
-                round(c,25,114,335,451,28,0xff303030);
-                stroke(0xff8167ba,1.5f);c.drawRoundRect(26,115,334,450,28,28,p);
+        round(c,35,151,325,438,28,0xff303030);
+                stroke(0xff8167ba,1.5f);c.drawRoundRect(36,152,324,437,28,28,p);
                 text(c,"Тачпад",180,264,24,0xffeeeeee);
                 text(c,"Проведите для перемещения",180,300,14,0xffbcbcbc);
                 text(c,"Нажмите для выбора",180,324,14,0xffbcbcbc);
@@ -383,7 +390,7 @@ public final class RemoteActivity extends Activity {
                 return i<favorites.size()?"fav"+i:"";
             }
             if(y>=455 && y<=485 && x>=145 && x<=215)return "page";
-            if(touchpad && x>=25 && x<=335 && y>=114 && y<=451)return "pad";
+            if(touchpad && x>=35 && x<=325 && y>=151 && y<=438)return "pad";
             float dx=x-180,dy=y-301;
             if(!touchpad && dx*dx+dy*dy<=155*155){
                 if(dx*dx+dy*dy<49*49)return "23";
@@ -421,8 +428,8 @@ public final class RemoteActivity extends Activity {
         private void flushPad(boolean click) {
             int dx=Math.max(-500,Math.min(500,Math.round(pendingX)));
             int dy=Math.max(-500,Math.min(500,Math.round(pendingY)));
-            pendingX=0;pendingY=0;
-            if(dx!=0 || dy!=0 || click)send("/pointer",dx+","+dy+","+(click?"1":"0"));
+            pendingX-=dx;pendingY-=dy;
+            if((dx!=0 || dy!=0 || click) && pointer!=null)pointer.move(dx,dy,click);
             lastMove=android.os.SystemClock.uptimeMillis();
         }
         @Override public boolean onTouchEvent(MotionEvent e){
@@ -440,7 +447,7 @@ public final class RemoteActivity extends Activity {
                         if(Math.hypot(x-downX,y-downY)>3)moved=true;
                         if(moved) {
                             pendingX+=(x-lastX)*3;pendingY+=(y-lastY)*3;
-                            if(android.os.SystemClock.uptimeMillis()-lastMove>=120)flushPad(false);
+                            if(android.os.SystemClock.uptimeMillis()-lastMove>=16)flushPad(false);
                         }
                         lastX=x;lastY=y;
                     }

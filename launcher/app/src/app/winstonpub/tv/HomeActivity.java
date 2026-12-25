@@ -168,8 +168,12 @@ public class HomeActivity extends Activity {
         splash = null;
     }
 
+    private DisplayPacing displayPacing;
+
     @Override protected void onResume() {
         super.onResume();
+        if(displayPacing==null) displayPacing=new DisplayPacing(this);
+        displayPacing.start();
         YoutubeSession.returned(this);
         resumed = true;
         // TCL's Android 11 records the home activity as translucent (occludesParent=false) whatever its theme says:
@@ -194,6 +198,7 @@ public class HomeActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if(displayPacing!=null) displayPacing.stop();
         resumed = false;
         cancelIdleDream();
         if (liveWaits) {   // the screen going off, not another screen coming to the front

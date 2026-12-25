@@ -1,6 +1,6 @@
 package app.winstonpub.tv;
 
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -84,19 +84,47 @@ public final class KeyboardSettingsActivity extends SettingsPageActivity {
     }
 
     private void showKeyboardPreview() {
+        Dialog dialog=new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(pageDp(24),pageDp(22),pageDp(24),pageDp(18));
+        panel.setBackground(SettingsWidgets.card(this,false));
+        TextView title=new TextView(this);
+        title.setText("Предпросмотр клавиатуры");
+        title.setTextColor(Color.WHITE);title.setTypeface(Ui.displaySemibold);
+        title.setTextSize(24);
+        panel.addView(title,new LinearLayout.LayoutParams(-1,-2));
         android.widget.EditText field=new android.widget.EditText(this);
-        field.setSingleLine();
-        field.setHint("Введите текст");
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Предпросмотр клавиатуры")
-                .setView(field).setNegativeButton("Закрыть",null).create();
-        dialog.getWindow();
+        field.setSingleLine(true);field.setHint("Введите текст");
+        field.setTextColor(Color.WHITE);field.setHintTextColor(0xffaebdc7);
+        field.setTextSize(20);field.setPadding(pageDp(14),0,pageDp(14),0);
+        field.setBackground(SettingsWidgets.card(this,false));
+        LinearLayout.LayoutParams inputParams=new LinearLayout.LayoutParams(-1,pageDp(52));
+        inputParams.topMargin=pageDp(16);panel.addView(field,inputParams);
+        TextView close=new TextView(this);
+        close.setText("Закрыть");close.setTextColor(Color.WHITE);close.setTextSize(18);
+        close.setGravity(Gravity.CENTER_VERTICAL);close.setPadding(pageDp(14),0,0,0);
+        close.setFocusable(true);close.setBackground(SettingsWidgets.menuRow(this,false));
+        close.setOnFocusChangeListener((v,f)->v.setBackground(SettingsWidgets.menuRow(this,f)));
+        close.setOnClickListener(v->dialog.dismiss());
+        LinearLayout.LayoutParams closeParams=new LinearLayout.LayoutParams(-1,pageDp(44));
+        closeParams.topMargin=pageDp(10);panel.addView(close,closeParams);
+        dialog.setContentView(panel);
+        android.view.Window window=dialog.getWindow();
+        if(window!=null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(.5f);
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    |android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
         dialog.setOnShowListener(d->{
+            if(window!=null) window.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-pageDp(32),px(850)),
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
             field.requestFocus();
-            android.view.Window window=dialog.getWindow();
-            if (window!=null) window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-            android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
-                    getSystemService(INPUT_METHOD_SERVICE);
-            if (ime!=null) field.post(()->ime.showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+            android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if(ime!=null) field.post(()->ime.showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
         });
         dialog.show();
     }
@@ -171,59 +199,63 @@ public final class KeyboardSettingsActivity extends SettingsPageActivity {
             }else glass.drawPreviewBackground(canvas,new android.graphics.RectF(x,y,x+w,y+h));
             canvas.restore();
             String position="position".equals(pendingKey)?pendingValue:prefs.getString("position","right");
-            int rows=5;
             float scale=w/getResources().getDisplayMetrics().widthPixels;
-            float bh=h*Math.max(30,number("height",30))/100;
-            float rh=(bh-pageDp(10)*scale)/(rows==6?7:5);
-            float actionWidth=rows==6?0:pageDp(164)*scale;
-            float bw=Math.min(w-pageDp(24)*scale,rh*(rows==6?11.5f:12.5f)+actionWidth+pageDp(32)*scale);
+            int percent=number("height",30);
+            if(percent!=30 && percent!=35 && percent!=40) percent=30;
+            int screenHeight=getResources().getDisplayMetrics().heightPixels;
+            float totalPx=Math.max(pageDp(120),screenHeight*percent/100-pageDp(10));
+            float bh=(totalPx*4/5+pageDp(10))*scale;
+            float rowHeight=Math.max(1,(screenHeight*percent/100-pageDp(10))/5);
+            float bw=Math.min(w-pageDp(24)*scale,(rowHeight*12.5f+pageDp(KeyboardLayout.ACTION_WIDTH_DP+32))*scale);
             float left=x+(w-bw)/2, top=y+h-bh;
             int panelStyle=KeyboardAppearance.normalize(number("panelStyle",7)), keyStyle=panelStyle;
             canvas.save();
             canvas.clipRect(x,y,x+w,y+h);
             android.graphics.drawable.GradientDrawable panel=KeyboardAppearance.panel(panelStyle,scale*getResources().getDisplayMetrics().density);
             panel.setBounds((int)left,(int)top,(int)(left+bw),(int)(top+bh));
-            if(panelStyle==13 || panelStyle==14){
+            if(panelStyle==13 || panelStyle==14) {
                 drawBlurSample(canvas,image,new android.graphics.RectF(x,y,x+w,y+h),
                         new android.graphics.RectF(left,top,left+bw,top+bh),panelStyle);
-            }else panel.draw(canvas);
-
-
-            int sidePadding=16, topPadding=4;
-            rh=(bh-pageDp(topPadding+6)*scale)/5;
-            left+=pageDp(sidePadding)*scale; top+=pageDp(topPadding)*scale; bw-=pageDp(sidePadding*2)*scale;
-            float separator=rows==6?0:(bw-actionWidth)/13;
-            float letterLeft=left+(position.equals("left")?actionWidth+separator:0);
-            float letterWidth=bw-actionWidth-separator;
-
-            String[] lines={"1234567890","йцукенгшщзхъ","фывапролджэ","ячсмитьбюё"};
-            String[] actions={"Выделить всё","Копировать","Вырезать","Вставить"};
-            String[] commands={"⇧","?123",KeyboardAppearance.LANGUAGE,"Пробел","⌫","✓"};
-            float gap=pageDp(2)*scale;
+            } else panel.draw(canvas);
+            float gap=pageDp(3)*scale, pad=pageDp(16)*scale;
+            left+=pad; bw-=2*pad; top+=pageDp(4)*scale;
+            float keyH=(bh-pageDp(10)*scale)/4;
+            top+=pageDp(4)*scale;
+            float sideWidth=pageDp(KeyboardLayout.ACTION_WIDTH_DP)*scale, bodyWidth=bw-sideWidth;
+            boolean leftSide=position.equals("left");
+            float letterLeft=left+(leftSide?sideWidth:0), sideLeft=left+(leftSide?0:bodyWidth);
+            unitWidth=bodyWidth/12-gap*2;
+            String[][] lines=KeyboardLayout.rows(true,false,false);
             float density=scale*getResources().getDisplayMetrics().density;
-            unitWidth=letterWidth/12-2*gap;
-            for(int r=0;r<rows;r++){
-                int count=r<4?lines[r].length():r==4?commands.length:actions.length;
-                float unit=letterWidth/(r==4?8:count), a=letterLeft;
-                for(int i=0;i<count;i++){
-                    String label=r<4?lines[r].substring(i,i+1):r==4?commands[i]:actions[i];
-                    float width=unit*("Пробел".equals(label)?3:1);
-                    cell(canvas,label,a,top+(r==5?6:r)*rh,width,rh,gap,keyStyle,density);
-                    a+=width;
+            for(int r=0;r<lines.length;r++) {
+                float sum=0; for(String key:lines[r]) sum+=KeyboardLayout.weight(key);
+                float cellUnit=bodyWidth/sum, at=letterLeft;
+                for(String key:lines[r]) {
+                    float width=cellUnit*KeyboardLayout.weight(key);
+                    String shown=key;
+                    cell(canvas,shown,at,top+r*keyH,width,keyH,gap,keyStyle,density);
+                    at+=width;
                 }
             }
-            if(actionWidth>0){
-                float ax=position.equals("left")?left:left+letterWidth+separator;
-                for(int i=0;i<4;i++)cell(canvas,actions[i],ax,top+i*rh*1.25f,actionWidth,rh*1.25f,gap,keyStyle,density);
+            for(int i=0;i<KeyboardLayout.CLIPBOARD.length;i++) {
+                float sy=top+i*keyH;
+                android.graphics.drawable.GradientDrawable action=KeyboardAppearance.key(keyStyle,density,false);
+                action.setBounds(Math.round(sideLeft+gap),Math.round(sy+gap),Math.round(sideLeft+sideWidth-gap),Math.round(sy+keyH-gap));
+                action.draw(canvas);
+                canvas.save();canvas.translate(sideLeft+gap,sy+gap);
+                KeyboardAppearance.drawActionIcon(canvas,paint,KeyboardLayout.CLIPBOARD[i],sideWidth-2*gap,keyH-2*gap);
+                canvas.restore();
             }
             canvas.restore();
         }
         private float unitWidth;
         private void cell(Canvas canvas,String label,float x,float y,float width,float height,float gap,int style,float density){
             android.graphics.drawable.GradientDrawable key=KeyboardAppearance.key(style,density,false);
+            if(KeyboardLayout.DONE.equals(label)) key.setColor(Accent.EDGE[Prefs.accent()]);
             key.setBounds(Math.round(x+gap),Math.round(y+gap),Math.round(x+width-gap),Math.round(y+height-gap));
             key.draw(canvas);
-            KeyboardAppearance.drawLabel(canvas,paint,label,x+gap,y+gap,width-2*gap,height-2*gap,unitWidth,.8f);
+            if(!KeyboardLayout.SPACE.equals(label))
+                KeyboardAppearance.drawLabel(canvas,paint,label,x+gap,y+gap,width-2*gap,height-2*gap,unitWidth,.9f);
         }
     }
 }

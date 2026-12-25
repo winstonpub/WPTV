@@ -27,15 +27,38 @@ final class DrawerWidgets {
     private final String[][] lines=new String[8][];
     private final long[] next=new long[8];
     private String profile;
-    private int factIndex=Calendar.getInstance().get(Calendar.DAY_OF_YEAR)%facts.length;
-    String fact(int offset){return android.text.TextUtils.join(" ",facts[(factIndex+offset)%facts.length]);}
-    void nextFact(int count){factIndex=(factIndex+count)%facts.length;}
+    private final List<String> filmFacts=new ArrayList<>();
+    private int factIndex;
+    private boolean factsLoaded;
+    private void loadFilmFacts(Context c) {
+        if(factsLoaded)return;
+        factsLoaded=true;
+        try(java.io.BufferedReader in=new java.io.BufferedReader(new java.io.InputStreamReader(
+                c.getAssets().open("film-facts.json"),"UTF-8"))) {
+            StringBuilder json=new StringBuilder();String line;
+            while((line=in.readLine())!=null)json.append(line);
+            JSONArray rows=new JSONArray(json.toString());
+            for(int i=0;i<rows.length();i++) {
+                String text=rows.getJSONObject(i).optString("text","");
+                if(!text.isEmpty())filmFacts.add(text);
+            }
+        } catch(Exception ignored) {}
+        for(String[] fact:facts)filmFacts.add(android.text.TextUtils.join(" ",fact));
+        Collections.shuffle(filmFacts);
+        factIndex=0;
+    }
+    String fact(int offset){
+        return filmFacts.isEmpty()?android.text.TextUtils.join(" ",facts[(factIndex+offset)%facts.length])
+                :filmFacts.get((factIndex+offset)%filmFacts.size());
+    }
+    void nextFact(int count){factIndex=(factIndex+count)%Math.max(1,filmFacts.size());}
     String[] text(int id){
-        if(id==3)return facts[factIndex];
+        if(id==3)return new String[]{fact(0)};
         return lines[id]==null?new String[]{"Загрузка…"}:lines[id];
     }
     void refresh(Context context,int mask,Runnable ready){
         Context c=context.getApplicationContext();
+        loadFilmFacts(c);
         String nick=Prefs.kinoriumNick();
         if(!nick.equals(profile)){profile=nick;next[1]=0;lines[1]=null;}
         for(int i=1;i<=6;i++){
