@@ -10,7 +10,7 @@ import android.graphics.Shader;
 final class SettingsBackdrop {
     private static final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private static LinearGradient base;
-    private static RadialGradient glow;
+    private static RadialGradient glow, cyan, violet;
     private static int width, height;
 
     static void draw(Canvas c, int w, int h) {
@@ -18,9 +18,10 @@ final class SettingsBackdrop {
         if (width != w || height != h) {
             width = w;
             height = h;
-            base = new LinearGradient(0, 0, w, h, 0xff14252c, 0xff191827, Shader.TileMode.CLAMP);
-            glow = new RadialGradient(w * .92f, h * .12f, w * .55f,
-                    0x554d397a, 0x00191827, Shader.TileMode.CLAMP);
+            base = new LinearGradient(0, 0, w, h, 0xff080e23, 0xff100c25, Shader.TileMode.CLAMP);
+            glow = new RadialGradient(w*.94f,0,w*.63f,0x743f218d,0x00311979,Shader.TileMode.CLAMP);
+            cyan = new RadialGradient(w*.04f,h*.62f,w*.46f,0x650087b9,0x00035594,Shader.TileMode.CLAMP);
+            violet = new RadialGradient(w*.36f,h*.83f,w*.38f,0x594a24b9,0x0035238c,Shader.TileMode.CLAMP);
         }
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xffffffff);
@@ -28,12 +29,10 @@ final class SettingsBackdrop {
         c.drawRect(0, 0, w, h, paint);
         paint.setShader(glow);
         c.drawRect(0, 0, w, h, paint);
+        paint.setShader(cyan);
+        c.drawRect(0,0,w,h,paint);
+        paint.setShader(violet);
+        c.drawRect(0,0,w,h,paint);
         paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1, h / 1080f));
-        paint.setColor(0x1870ddc9);
-        for (int i = 0; i < 5; i++)
-            c.drawCircle(w * .02f, h * 1.15f, h * (.35f + .12f * i), paint);
-        paint.setStyle(Paint.Style.FILL);
     }
 }

@@ -24,6 +24,9 @@ final class DrawerWidgets {
     private static final Locale RU=new Locale("ru");
     private static String date(long ms,String pattern){return new SimpleDateFormat(pattern,RU).format(new Date(ms));}
     private static final java.util.concurrent.ExecutorService IO=java.util.concurrent.Executors.newSingleThreadExecutor();
+    int films, series;
+    float storageUsed;
+    String storageLabel = "", connection = "";
     private final String[][] lines=new String[8][];
     private final long[] next=new long[8];
     private String profile;
@@ -60,17 +63,29 @@ final class DrawerWidgets {
         Context c=context.getApplicationContext();
         loadFilmFacts(c);
         String nick=Prefs.kinoriumNick();
-        if(!nick.equals(profile)){profile=nick;next[1]=0;lines[1]=null;}
+        if(!nick.equals(profile)){
+            profile=nick;
+            next[1]=next[4]=0;
+            lines[1]=lines[4]=null;
+            films=series=0;
+        }
         for(int i=1;i<=6;i++){
             if((mask&(1<<(i-1)))==0 || next[i]>android.os.SystemClock.elapsedRealtime())continue;
             final int id=i;
             next[i]=android.os.SystemClock.elapsedRealtime()+(i<=2?900000:10000);
             (id<=2?IO:NetworkJobs.POOL).execute(()->{
                 String[] result;
-                try{result=load(c,id,nick);}catch(Exception e){result=new String[]{"Нет данных","Проверьте интернет"};}
+                final Summary summary = new Summary();
+                try{result=load(c,id,nick,summary);}catch(Exception e){result=new String[]{"Нет данных","Проверьте интернет"};}
                 final String[] value=result;
                 new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
-                    if(id==1 && !nick.equals(profile))return;
+                    if((id==1 || id==4) && !nick.equals(profile))return;
+                    if(id==4){films=summary.films;series=summary.series;}
+                    if(id==5){
+                        storageUsed=summary.used;
+                        storageLabel=summary.storage;
+                        connection=summary.connection;
+                    }
                     lines[id]=value;
                     if(id<=2 && value.length<2)next[id]=android.os.SystemClock.elapsedRealtime()+60000;
                     ready.run();
@@ -78,7 +93,12 @@ final class DrawerWidgets {
             });
         }
     }
-    private static String[] load(Context c,int id,String nick)throws Exception{
+    private static final class Summary {
+        int films, series;
+        float used;
+        String storage = "", connection = "";
+    }
+    private static String[] load(Context c,int id,String nick,Summary summary)throws Exception{
         long now=System.currentTimeMillis();
         if(id==3)return facts[Calendar.getInstance().get(Calendar.DAY_OF_YEAR)%facts.length];
         if(id==6){
@@ -95,6 +115,10 @@ final class DrawerWidgets {
             NetworkCapabilities nc=cm.getNetworkCapabilities(cm.getActiveNetwork());
             String link=nc==null?"Нет сети":nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)?"Ethernet":nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":"Сеть";
             String net=nc!=null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)?"есть интернет":"нет интернета";
+            long total=disk.getTotalBytes(), used=total-disk.getAvailableBytes();
+            summary.used=total>0 ? used/(float)total : 0;
+            summary.storage=String.format(RU,"%.1f / %.1f ГБ",used/1073741824d,total/1073741824d);
+            summary.connection=link;
             return new String[]{String.format(RU,"ОЗУ свободно   %.1f из %.1f ГБ",m.availMem/1073741824d,m.totalMem/1073741824d),
                 String.format(RU,"Накопитель   %.1f из %.1f ГБ свободно",disk.getAvailableBytes()/1073741824d,disk.getTotalBytes()/1073741824d),
                 link+" · "+net+" · VPN "+(YoutubeSession.active(c)?"вкл.":"выкл.")};
@@ -108,6 +132,8 @@ final class DrawerWidgets {
         }
         if(id==4){
             if(nick.isEmpty())return new String[]{"Подключите профиль","в настройках подборок"};
+            summary.series=shows.size();
+            summary.films=items.length()-shows.size();
             int earned=0;List<KinoriumBadges.Badge> all=KinoriumBadges.read(c);
             for(KinoriumBadges.Badge b:all)if(b.earned)earned++;
             return new String[]{"Просмотрено   "+store.getString("watched_"+nick,"—"),

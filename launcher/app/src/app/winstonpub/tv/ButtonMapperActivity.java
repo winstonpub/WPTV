@@ -122,9 +122,7 @@ public class ButtonMapperActivity extends SettingsPageActivity {
     }
     private void chooseBrandedButton() {
         String[] labels = {"Netflix", "Prime Video", "YouTube", "Disney+", "Кинопоиск", "VK Видео", "Okko", "Wink", "IVI", "Другая кнопка приложения"};
-        new AlertDialog.Builder(this).setTitle("Как подписана кнопка пульта")
-                .setItems(labels, (d, index) -> capture(labels[index]))
-                .setNegativeButton("Отмена", null).show();
+        WptvDialog.choose(this,"Как подписана кнопка пульта",labels,-1,index->capture(labels[index]));
     }
 
     private void capture(String label) {
@@ -134,11 +132,26 @@ public class ButtonMapperActivity extends SettingsPageActivity {
         }
         captureLabel = label;
         capturing = true; captured = null; ButtonMap.capture(this, true);
-        TextView prompt = new TextView(this);
-        prompt.setTextSize(26);
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(android.view.Gravity.CENTER);
+        panel.setBackground(SettingsWidgets.background());
+        panel.setPadding(dp(40),dp(40),dp(40),dp(40));
+        TextView title=new TextView(this);
+        title.setText("Кнопки пульта");
+        title.setTextColor(Accent.EDGE[Prefs.accent()]);
+        title.setTextSize(20); panel.addView(title);
+        TextView prompt=new TextView(this);
+        prompt.setTextSize(28); prompt.setTextColor(0xfff4f8fa);
         prompt.setGravity(android.view.Gravity.CENTER);
-        prompt.setText((label.isEmpty() ? "Нажмите кнопку пульта" : "Нажмите кнопку " + label) + "\n\nНазад отменяет захват");
-        setContentView(prompt);
+        prompt.setPadding(dp(30),dp(26),dp(30),dp(26));
+        prompt.setBackground(SettingsWidgets.card(this,false));
+        prompt.setText(label.isEmpty()?"Нажмите кнопку пульта":"Нажмите кнопку "+label);
+        panel.addView(prompt);
+        TextView hint=new TextView(this);
+        hint.setText("Назад — отменить захват"); hint.setTextColor(0xffb5c5ce);
+        hint.setTextSize(18); hint.setPadding(0,dp(16),0,0); panel.addView(hint);
+        setContentView(panel);
         handler.post(pollCaptured);
     }
     private final Runnable pollCaptured = new Runnable() {

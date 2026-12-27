@@ -91,12 +91,11 @@ public final class PermissionsActivity extends SettingsPageActivity {
         if(reportAfterBluetooth) {reportAfterBluetooth=false; report();}
     }
     private void confirmSetup() {
-        new AlertDialog.Builder(this).setTitle("Настроить разрешения WPTV?")
-            .setMessage("WPTV попробует через отладку телевизора включить кнопки пульта, доступ к уведомлениям и показ поверх приложений, разрешить установку обновлений и чтение списка просмотров. Bluetooth запрашивается у Android отдельно. Доступ к уведомлениям позволяет читать уведомления и медиасессии. Другие приложения останутся без изменений.")
-            .setNegativeButton("Отмена",null).setPositiveButton("Настроить",(d,w)->{
-                busy=true; render();
-                new Thread(this::setup,"wptv-permissions").start();
-            }).show();
+        WptvDialog d=new WptvDialog(this,"Настроить разрешения WPTV?",
+            "WPTV попробует через отладку телевизора включить кнопки пульта, доступ к уведомлениям и показ поверх приложений, разрешить установку обновлений и чтение списка просмотров. Bluetooth запрашивается у Android отдельно. Доступ к уведомлениям позволяет читать уведомления и медиасессии. Другие приложения останутся без изменений.");
+        d.button("Отмена",null);
+        d.button("Настроить",()->{busy=true;render();new Thread(this::setup,"wptv-permissions").start();});
+        d.show();
     }
     private void setup() {
         String error=null;
@@ -144,8 +143,7 @@ public final class PermissionsActivity extends SettingsPageActivity {
             String message=missing.isEmpty()?"Все перечисленные доступы включены."
                 :"Осталось настроить вручную в списке:\n"+android.text.TextUtils.join("\n",missing);
             if(setupError!=null) message+="\n\n"+setupError;
-            new AlertDialog.Builder(this).setTitle("Результат настройки").setMessage(message)
-                .setPositiveButton("Понятно",null).show();
+            WptvDialog.message(this,"Результат настройки",message);
         },1200);
     }
 }

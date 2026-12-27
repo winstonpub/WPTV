@@ -371,13 +371,18 @@ final class Prefs {
     static boolean panelFullWidth() { return previewFullWidth>=0 ? previewFullWidth==1 : sp().getBoolean("panelFullWidth",false); }
     static void setPanelFullWidth(boolean value) { put("panelFullWidth",value); }
     static String theme() {
-        String v = previewTheme != null ? previewTheme : sp().getString("theme", Config.THEME.trim());
-        return v.equals("light") || v.equals("dark") ? v : "auto";
+        return "dark";
     }
 
     static void setTheme(String v) { put("theme", v); }
 
     /** Color used for the focus highlight in Settings. */
+    static final int CLASSIC = 0, CINEMA = 1, LIBRARY = 2;
+    static int homeLayout() {
+        return CINEMA;
+    }
+    static void setHomeLayout(int value) { put("homeLayout", value == CINEMA ? CINEMA : CLASSIC); }
+
     static int accent() { return Math.max(0, Math.min(Accent.FILL.length - 1, previewAccent >= 0 ? previewAccent : sp().getInt("settingsAccent", 0))); }
     static void setAccent(int v) { put("settingsAccent", v); }
 
@@ -519,8 +524,8 @@ static void setPhoneWallpaper(boolean on) { put("phoneWallpaper", on); }
         sp().edit().putInt("saverBackground", mode).putString("saverPhoto", photo).apply();
         version++;
     }
-    static final int[] PANEL_IDS = {0, 1, 3, 4, 5, 6, 9};
-    static final int[] SELECTION_IDS = {0, 4, 9, 8};
+    static final int[] PANEL_IDS = {0, 1, 3, 5, 9};
+    static final int[] SELECTION_IDS = {0, 4, 9, 8, 10};
     static int previewSelection = -1, previewPanel = -1;
     private static boolean containsStyle(int[] ids, int value) {
         for (int id : ids) if (id == value) return true;
@@ -528,6 +533,7 @@ static void setPhoneWallpaper(boolean on) { put("phoneWallpaper", on); }
     }
     static int selectionStyle() {
         int value = previewSelection >= 0 ? previewSelection : sp().getInt("selectionStyle", 0);
+        if (value == 11) return 10; // Previously saved double line uses the single line.
         return containsStyle(SELECTION_IDS, value) ? value : 0;
     }
     static void setSelectionStyle(int style) { put("selectionStyle", containsStyle(SELECTION_IDS, style) ? style : 0); }
@@ -621,7 +627,7 @@ static void setPhoneWallpaper(boolean on) { put("phoneWallpaper", on); }
     static void setShelfRecent(boolean on) { put("shelfRecent", on); }
 
     /** *Folders in All Apps* (Home Settings, off by default): there, holding OK opens a menu instead of going straight to the shelf. */
-    static boolean appFolders() { return sp().getBoolean("appFolders", false); }
+    static boolean appFolders() { return false; }
     static void setAppFolders(boolean on) { put("appFolders", on); }
 
     /** All Apps' folders, in the order they were made (JSON: [{"name": …, "apps": [package…]}]); none until one is made. */

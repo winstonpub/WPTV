@@ -344,7 +344,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private final Activity activity;
-    private final Scene scene = new Scene();
+    private final Scene scene = new Scene(true);
     private final HomeData data;
     private final Recs recs;
     private final NowPlaying.Watch playing;
@@ -375,6 +375,50 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final RectF a11yRect = new RectF();
     private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer, menuLayer, recentLayer;
     private RecentApps recents;
+    private int homeLayout;
+    private static final int Z_LIBRARY_APPS = 13;
+    private final HomeDesign design = new HomeDesign();
+    private boolean library() { return homeLayout == Prefs.LIBRARY; }
+    private boolean cinema() { return homeLayout == Prefs.CINEMA; }
+    private boolean styled() { return homeLayout != Prefs.CLASSIC; }
+
+    private void syncLayout() {
+        int next = Prefs.homeLayout();
+        if (next != homeLayout) {
+            homeLayout = next;
+            design.configure(getContext(), cinema(), library());
+            updateCinemaRendering();
+            if (k > 0) watchArt.setScale(k, library());
+            if (!drawerOpen && !sheetOpen) {
+                zone = library() ? Z_TOP : Z_SHELF;
+                topIndex = modeIndex();
+            }
+            layoutLight();
+            if (w > 0) layoutShelf();
+            retarget(true);
+            requestLayout();
+            motionDirty = true;
+            invalidateAll();
+        }
+        refreshSummaries();
+    }
+
+    // Both layouts use the same rendering pipeline and layer caching.
+    private void updateCinemaRendering() {
+        int layer = Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE;
+        for (View v : new View[] {heroLayer, status, platter, tiles}) v.setLayerType(layer, null);
+        setLayerType(LAYER_TYPE_NONE, null);
+    }
+
+    private void refreshSummaries() {
+        if (!library() || WptvTools.simple(getContext())) return;
+        int mask = Prefs.lowerWidgets() | (Prefs.showKinoriumWidget() ? 8 : 0);
+        if (mask != 0) dashboard.refresh(getContext(), mask, () -> {
+            heroLayer.invalidate();
+            drawerLayer.invalidate();
+        });
+    }
+
     private int zone = Z_SHELF;
 
     // Burn-in: where the drawn content rests this minute (BurnIn), in pixels.
@@ -400,6 +444,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private List<Recs.Pick> cards = new ArrayList<>();
     // The three tabs, then the round buttons at the top right (up to HomeApps.MAX_TOP).
     private final Spring[] topFocus = new Spring[3 + HomeApps.MAX_TOP];
+    private final Spring cinemaTabLine = new Spring(0.30f, 1f, 0);
+    private final RectF cinemaTabRect = new RectF();
+    private final Spring pickTabLine = new Spring(0.30f, 1f, 0);
+    private final RectF pickLineRect = new RectF();
+    private final Paint pickEmphasis = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final RectF[] topRects = new RectF[3 + HomeApps.MAX_TOP];
     private static final int PICK_CAPACITY=100;
     private final Spring[] cardFocus = new Spring[PICK_CAPACITY];
@@ -737,11 +786,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         @Override public void onChange(boolean selfChange) {
             if (!running || watchPending) return;
             watchPending = true;
+            handler.removeCallbacks(watchSoon);
             handler.postDelayed(watchSoon, 1000);
         }
     };
     private final Runnable watchSoon = this::reloadWatching;
     private boolean watchObserved, watchPending;
+    private volatile int watchRequest;
 
     private void observeWatch(boolean on) {
         if (on == watchObserved) return;
@@ -762,11 +813,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         watchPending = false;
         if (!running) return;
         final Context c = getContext().getApplicationContext();
+        final int request=++watchRequest;
         LOADER.execute(() -> {
+            if(request!=watchRequest)return;
             final boolean allowed = WatchNext.allowed(c);
-            final List<WatchNext.Item> w = WatchNext.load(c);
+            List<WatchNext.Item> result;
+            try {result=WatchNext.load(c);}
+            catch(RuntimeException e){AppLog.w("Continue watching: "+e.getClass().getSimpleName());return;}
+            final List<WatchNext.Item> w=result;
             handler.post(() -> {
-                if (running && topMode.equals(Prefs.TOP_CONTINUE)) setTopContent(Prefs.TOP_CONTINUE, w, allowed);
+                if (request==watchRequest && running && topMode.equals(Prefs.TOP_CONTINUE)) setTopContent(Prefs.TOP_CONTINUE, w, allowed);
             });
         });
     }
@@ -945,6 +1001,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!running) return;
+            refreshSummaries();
             updateBurn();
             wake();
             playing.start();   // the listener allowed after the screen showed (a no-op once watching)
@@ -963,6 +1020,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     HomeView(Activity a) {
         super(a);
         activity = a;
+        design.initBrand(a);
         data = HomeData.get(a);
         recs = Recs.get(a);
         playing = new NowPlaying.Watch(a, this::onPlaying);
@@ -1045,6 +1103,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     void resume() {
         if (running) return;
         running = true;
+        syncLayout();
         HomeApps.whenCvteArrives(askReload);   // told again after a pause
         // Only a reload's own build advances the marker: burning it here would leave a pause inside the debounce
         // with the reload cancelled and nothing left to ask for. The generation rises once per process, so asking
@@ -1106,6 +1165,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** Apply settings immediately to the read-only preview in Settings. */
     void refreshSettingsPreview() {
+        syncLayout();
         recs.setBlur(Prefs.blur());
         checkNight(false);
         updatePalette();
@@ -1187,7 +1247,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         closeMenu(!animated);
         closeAppMenu();
         if (recents != null) recents.close();   // Home closes Recent Apps too (twice opens it: HomeActivity)
-        zone = Z_SHELF;
+        zone = library() ? Z_TOP : Z_SHELF;
+        topIndex = modeIndex();
         shelfIndex = 0;
         cardIndex = 0;
         sheetOpen = false;
@@ -1277,11 +1338,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float kk = width / 1920f;
         measure(sky, width, height);
         bleed = BurnIn.reach(kk);
-        measure(heroLayer, width + 2 * bleed, Math.round(790 * kk));
+        measure(heroLayer, width + 2 * bleed, library() ? height : Math.round((cinema() ? 850 : 790) * kk));
         // The icons at the top left need the whole width; with them off the layer keeps its old size (the corner buttons
         // only), so the GPU still composites a small layer.
-        statusWide = Prefs.statusIcons();
-        measure(status, statusWide ? width : Math.round(1160 * kk), Math.round(240 * kk));
+        statusWide = styled() || Prefs.statusIcons();
+        measure(status, statusWide ? width : Math.round(1160 * kk), library() ? height : Math.round(240 * kk));
         // Sized to what they draw (the glass and its shadow; the grown tiles and their shadows): smaller layers are
         // cheaper for the GPU to composite on every frame of the drawer animation.
         measure(platter, width, Math.round(320 * kk));
@@ -1353,7 +1414,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         updateBurn();
         screen.set(0, 0, w, h);
         scene.setSize(w, h);
-        watchArt.setScale(k);
+        watchArt.setScale(k, library());
         makePaints();
         gridLabels = null;
         clockMinute = -1;
@@ -1464,6 +1525,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         boolean statusMoving = step(statusFocus, dt);
         boolean heroMoving = heroFocus.step(dt);
+        boolean lineMoving = cinemaTabLine.step(dt) | pickTabLine.step(dt);
         boolean topMoving = step(topFocus, dt) | step(pickTabFocus, dt) | topReorderFrame, cardsMoving = step(cardFocus, dt) | step(cardOpen, dt) | cardScroll.step(dt)
                 | step(watchFocus, dt) | watchScroll.step(dt);
         boolean tintMoving = tintMix.step(dt);
@@ -1475,7 +1537,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (glassEasing) scene.setGlassMix(tintMix.value);
         }
         if (topMoving) status.invalidate();
-        heroMoving |= topMoving | cardsMoving;
+        heroMoving |= topMoving | cardsMoving | lineMoving;
         boolean drawerItemsMoving = step(drawerFocus, dt);
         boolean gridMoving = step(gridFocus, dt) | scroll.step(dt);
         boolean drawerMoving = drawer.step(dt);
@@ -1518,7 +1580,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 refreshHero(false);
                 heroLayer.invalidate();
             }
-            if (clockMode()) heroLayer.invalidate();
+            if (clockMode() || styled()) heroLayer.invalidate();
         }
 
         // A settled drawer or app grid needs no per-vsync work. Input and data changes call wake().
@@ -1571,6 +1633,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         show(heroLayer, top, lift);
         show(status, top, lift);
         float shelfAlpha = !expandedDrawer() ? home : home * (1 - smoothstep(0, 0.85f, dc));
+        if (library() && zone != Z_SHELF && !drawerOpen) shelfAlpha = 0;
         show(platter, shelfAlpha, lift);
         show(tiles, shelfAlpha, lift);
         float da = home * smoothstep(0.1f, 0.6f, dc);
@@ -1918,7 +1981,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lClock.setColor(tone(L_INK, WHITE));
         lWeather.setColor(tone(L_DIM, 0xFF98989D));
         lClockQuote.setColor(tone(L_DIM, 0xFF98989D));
-        if (continueMode()) applyWatchContrast();
+        if (styled()) {
+            lCardTitle.setColor(WHITE);
+            lCardMeta.setColor(0xffdfdfdf);
+            lTip.setColor(WHITE);
+            lClockQuote.setColor(WHITE);
+        } else if (continueMode()) applyWatchContrast();
     }
 
     private int watchTextBg, watchQuoteBg, watchTitleInk, watchMetaInk, watchQuoteInk;
@@ -2001,6 +2069,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void drawSky(Canvas c) {
         drawLightSky(c);
+        if (styled() && blurDemo == null) design.background(c, w, h, bgTo == null);
     }
 
     /** Blends a color on top (the drawer's veil) as part of drawing the image, without another layer. */
@@ -2180,7 +2249,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** Shelf layer: the glass bar and its shadow (it only changes with the background). */
     private final Paint panelPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final LinearGradient frostRim = new LinearGradient(0,0,0,1,
+            new int[]{0xccebe6ff,0x557c70a5,0xaab99bda}, new float[]{0,.55f,1}, Shader.TileMode.CLAMP);
+    private final android.graphics.Matrix frostRimMatrix = new android.graphics.Matrix();
+    private final RectF frostRimRect = new RectF();
     private void drawPlatter(Canvas c) {
+        if (library() && !shelf.isEmpty()) c.drawColor(0xF5101014);
         if (shelf.isEmpty()) return;
         float radius = Prefs.panelFullWidth() ? 0 : (TILE_RADIUS + SHELF_PAD) * k;
         drawBlockSurface(c,platterRect,radius,18*k,Prefs.panelFullWidth());
@@ -2189,6 +2263,31 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** Shared surface for the favorites panel, shortcuts and dashboard widgets. */
     private void drawBlockSurface(Canvas c,RectF block,float radius,float drop,boolean squareEdges) {
         int style=Prefs.panelStyle();
+        if (style==0) {
+            scene.liquidGlass(c,block,radius);
+            return;
+        }
+        if (style==1) {
+            tmp.set(block);
+            tmp.offset(0,drop*.5f);
+            shadow.setColor(0x40000000);
+            shadows.draw(c,tmp,radius,SHADOW_BLUR*k,shadow);
+            // Frosted background with a translucent neutral violet tint and a fine rim.
+            scene.glass(c,block,radius,0xff30294c,.24f,0xffffffff,.025f,.025f,.86f);
+            frostRimMatrix.setScale(1,Math.max(1,block.height()));
+            frostRimMatrix.postTranslate(0,block.top);
+            frostRim.setLocalMatrix(frostRimMatrix);
+            panelPaint.setStyle(Paint.Style.STROKE);
+            panelPaint.setStrokeWidth(Math.max(1,1.5f*k));
+            panelPaint.setColor(0xffffffff);
+            panelPaint.setShader(frostRim);
+            frostRimRect.set(block);
+            frostRimRect.inset(panelPaint.getStrokeWidth()/2,panelPaint.getStrokeWidth()/2);
+            if (!frostRimRect.isEmpty()) c.drawRoundRect(frostRimRect,radius,radius,panelPaint);
+            panelPaint.setShader(null);
+            panelPaint.setStyle(Paint.Style.FILL);
+            return;
+        }
         tmp.set(block);
         tmp.offset(0, drop);
         shadow.setColor(tone(0x1F000000, 0x52000000));
@@ -2205,26 +2304,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (style == 3) {
             panelPaint.setColor(tone(0xFFE5E5EA, 0xFF202027));
             c.drawRoundRect(block, radius, radius, panelPaint);
-        } else if (style == 4) {
-            panelPaint.setColor(0xFFFFFFFF);
-            panelPaint.setShader(new LinearGradient(block.left, 0, block.right, 0,
-                    Ui.alpha(accent, .46f), tone(0xE6FFFFFF, 0xCC181820), Shader.TileMode.CLAMP));
-            c.drawRoundRect(block, radius, radius, panelPaint);
-            panelPaint.setShader(null);
-        } else if (style == 8) {
-            panelPaint.setColor(tone(0xBFFFFFFF, 0xA01A1A22));
-            tmp.set(block.left + 18*k, block.bottom - 5*k, block.right - 18*k, block.bottom);
-            panelPaint.setColor(accent);
-            c.drawRoundRect(tmp, 3*k, 3*k, panelPaint);
-            return;
-        } else if (style != 6) {
+        } else {
             panelPaint.setColor(tone(0x80FFFFFF, 0x80181820));
             c.drawRoundRect(block, radius, radius, panelPaint);
         }
-        if (style == 2 || style == 5 || style == 9) {
+        if (style == 5 || style == 9) {
             panelPaint.setStyle(Paint.Style.STROKE);
             panelPaint.setStrokeWidth((style == 5 ? 4 : 2) * k);
-            panelPaint.setColor(style == 2 ? tone(0x99000000, 0x99FFFFFF) : accent);
+            panelPaint.setColor(accent);
             if (squareEdges) {
                 c.drawLine(block.left, block.top, block.right, block.top, panelPaint);
                 c.drawLine(block.left, block.bottom, block.right, block.bottom, panelPaint);
@@ -2321,8 +2408,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         String line = clock ? playingClock : playingTab;
         if (line != null) {
             float cap = clock ? playingClockCap : playingTabCap, gap = cap * 0.6f;
-            float base = clock ? L_PLAYING_BASE * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + cap / 2;
-            float x = clock ? MARGIN * k : right - playingTabWidth - gap - NowPlaying.barsWidth(cap);
+            float base = clock ? (library() ? 1050 : cinema() ? 830 : L_PLAYING_BASE) * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + cap / 2;
+            float x = clock ? (library() ? 470 : MARGIN) * k : right - playingTabWidth - gap - NowPlaying.barsWidth(cap);
             NowPlaying.drawBars(c, x, base, cap, text, SystemClock.uptimeMillis() < barsUntil, barRect);
             c.drawText(line, x + NowPlaying.barsWidth(cap) + gap, base, text);
             text.setColor(textColor);
@@ -2451,6 +2538,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void selectionMark(Canvas c, RectF r, float radius, float focus) {
         int style = Prefs.selectionStyle();
         if (style == 0 || focus <= 0.01f) return;
+        if (style == 10) {
+            design.selectionLine(c,k,r,focus);
+            return;
+        }
         int color = Accent.EDGE[Prefs.accent()];
         selectionPaint.setStyle(Paint.Style.FILL);
         selectionPaint.setColor(Ui.alpha(color, focus));
@@ -2535,6 +2626,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void widgetMark(Canvas c, RectF r) {
+        if (cinema() && Prefs.selectionStyle()==0) {
+            selectionPaint.setStyle(Paint.Style.STROKE);
+            selectionPaint.setStrokeWidth(3*k);
+            selectionPaint.setColor(Accent.EDGE[Prefs.accent()]);
+            c.drawRoundRect(r,28*k,28*k,selectionPaint);
+            selectionPaint.setStyle(Paint.Style.FILL);
+            return;
+        }
         if (Prefs.selectionStyle() != 0) { selectionMark(c, r, 30*k, 1); return; }
         selectionPaint.setStyle(Paint.Style.STROKE);
         selectionPaint.setStrokeWidth(3*k);
@@ -2704,7 +2803,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean expandedDrawer(){return previewKinorium() || !lowerCards.isEmpty();}
     private int widgetRow(int i){return i<2?0:i<4?1+(lowerCards.size()+1)/2:1+(i-4)/2;}
     private float widgetLift(){
-        return zone==WIDGETS ? widgetIndex>=4 ? Math.max(0, (lowerCards.get(widgetIndex-4).top-540*k)) : Math.max(0, (avatarCard.top-540*k))*(widgetIndex>=2?1:0) : 0;
+        if (cinema()) return 0;
+        if (zone != WIDGETS) return 0;
+        if (widgetIndex >= 4) {
+            int index=widgetIndex-4;
+            if (index >= lowerCards.size()) return 0;
+            return Math.max(0,lowerCards.get(index).top-540*k);
+        }
+        return widgetIndex >= 2 ? Math.max(0,avatarCard.top-540*k) : 0;
     }
     private final Runnable dashboardTick=new Runnable(){
         public void run(){
@@ -2726,6 +2832,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             lowerTypes.add(id); lowerCards.add(new RectF());
         }
         int n = drawerItems.size();
+        if (cinema()) {
+            layoutCinemaDrawer(n);
+            return;
+        }
         float offset = expandedDrawer()?490*k:0;
         float left = MARGIN * k, right = CONTENT_R * k;
         float gap = 18 * k, groupGap = 56 * k;
@@ -2764,6 +2874,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         snap(avatarCard);
         snap(badgesCard);
         snap(lockedBadgesCard);
+        if (zone==WIDGETS && !widgets().contains(widgetIndex)) {
+            zone=Z_DRAWER;
+            badgeBrowsing=false;
+            calendarBrowsing=false;
+        }
         // The symbols at their sizes at rest and focused: drawing them never scales one.
         for (HomeApps.Item it : drawerItems) {
             Symbols.warm(getContext(), it.symbol, 34 * k);
@@ -2774,6 +2889,58 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         Symbols.warm(getContext(), "sunrise", 22 * k);
         Symbols.warm(getContext(), "sunset", 22 * k);
         drawerDirty = true;
+    }
+
+    /** Cinema's dashboard fits every enabled row within the visible screen. */
+    private void layoutCinemaDrawer(int n) {
+        float left=MARGIN*k, right=CONTENT_R*k, gap=18*k;
+        int groups=Math.max(1,(drawerInputs>0?1:0)+(drawerBt>drawerInputs?1:0)
+                +(drawerHome>drawerBt?1:0)+(n>drawerHome?1:0));
+        float groupGap=32*k;
+        float tw=Math.min(230*k,(right-left-Math.max(0,n-groups)*gap-(groups-1)*groupGap)/Math.max(1,n));
+        float x=left;
+        for(int i=0;i<n;i++) {
+            if((i==drawerInputs || i==drawerBt || i==drawerHome) && i>0) x+=groupGap-gap;
+            drawerRects[i].set(x,52*k,x+tw,156*k);
+            snap(drawerRects[i]);
+            x+=tw+gap;
+        }
+        boolean weather=homeWeather(), calendar=homeCalendar(), badges=previewKinorium();
+        boolean first=weather || calendar, middle=!lowerCards.isEmpty();
+        float y=180*k;
+        float available=Math.max(1,h-30*k-y);
+        float weights=(first?300:0)+(middle?270:0)+(badges?280:0);
+        int rows=(first?1:0)+(middle?1:0)+(badges?1:0);
+        float unit=weights==0?0:Math.min(1.35f*k,(available-Math.max(0,rows-1)*gap)/weights);
+        unit=Math.max(0,unit);
+        float split=left+(right-left)*2/3f;
+        float firstH=300*unit;
+        weatherCard.set(left,y,calendar?split-12*k:right,y+firstH);
+        calendarCard.set(weather?split+12*k:left,y,right,y+firstH);
+        snap(weatherCard); snap(calendarCard);
+        if(first) y+=firstH+gap;
+        for(int i=0;i<lowerCards.size();i++) {
+            boolean full=lowerCards.size()==1;
+            boolean facts=lowerTypes.get(i)==3;
+            lowerCards.get(i).set(full||facts?left:split+12*k,y,
+                    full||!facts?right:split-12*k,y+270*unit);
+        }
+        if(middle) y+=270*unit+gap;
+        float avatarRight=left+(right-left)*.13f, mid=(avatarRight+right)*.5f;
+        avatarCard.set(left,y,avatarRight-12*k,y+280*unit);
+        badgesCard.set(avatarRight+12*k,y,mid-12*k,y+280*unit);
+        lockedBadgesCard.set(mid+12*k,y,right,y+280*unit);
+        snap(avatarCard); snap(badgesCard); snap(lockedBadgesCard);
+        if(zone==WIDGETS && !widgets().contains(widgetIndex)) zone=Z_DRAWER;
+        for(HomeApps.Item it:drawerItems) {
+            Symbols.warm(getContext(),it.symbol,34*k);
+            Symbols.warm(getContext(),it.symbol,34*k*1.07f);
+        }
+        Symbols.warmWeather(getContext(),52*k);
+        Symbols.warmWeather(getContext(),30*k);
+        Symbols.warm(getContext(),"sunrise",22*k);
+        Symbols.warm(getContext(),"sunset",22*k);
+        drawerDirty=true;
     }
 
     private void openDrawer() {
@@ -2906,7 +3073,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         dayLow.setColor(tone(L_DIM, 0xADFFFFFF));
         pricePaint.setColor(drawerInk(0.95f));
         int drawerSave=c.save(); c.translate(0,-widgetLift());
-        float titleBase = (ROW_TITLE - (expandedDrawer()?490:0)) * k;
+        float titleBase = cinema() ? 34*k : (ROW_TITLE - (expandedDrawer()?490:0)) * k;
         if (drawerInputs > 0) c.drawText(Ui.tr("Inputs"), drawerRects[0].left + 4 * k, titleBase, rowTitle);
         if (drawerInputs < drawerBt) c.drawText(Ui.tr("Shortcuts"), drawerRects[drawerInputs].left + 4 * k, titleBase, rowTitle);
         if (drawerBt < drawerHome) c.drawText(Ui.tr("Bluetooth"), drawerRects[drawerBt].left + 4 * k, titleBase, rowTitle);
@@ -2915,19 +3082,50 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 0; i < drawerItems.size(); i++) if (drawerFocus[i].value > 0.02f && (top < 0 || drawerFocus[i].value > drawerFocus[top].value)) top = i;
         for (int i = 0; i < drawerItems.size(); i++) if (i != top) drawDrawerTile(c, i);
         if (top >= 0) drawDrawerTile(c, top);
+        if (cinema()) {
+            if(homeWeather()) drawCinemaWidget(c,weatherCard,-1);
+            if(homeCalendar()) drawCinemaWidget(c,calendarCard,6);
+            for(int i=0;i<lowerCards.size();i++) drawCinemaWidget(c,lowerCards.get(i),lowerTypes.get(i));
+            if(previewKinorium()) {
+                drawCinemaWidget(c,avatarCard,-2);
+                drawCinemaWidget(c,badgesCard,-3);
+                drawCinemaWidget(c,lockedBadgesCard,-4);
+            }
+            c.restoreToCount(drawerSave);
+            return;
+        }
         if (homeWeather()) drawWeatherCard(c, weatherCard);
         if (homeCalendar()) drawDashboard(c,calendarCard,rightType,1);
         for(int i=0;i<lowerCards.size();i++)drawDashboard(c,lowerCards.get(i),lowerTypes.get(i),4+i);
         if (previewKinorium()) {
-            drawKinoriumAvatar(c);
-            drawBadges(c, false);
-            drawBadges(c, true);
+            drawKinoriumAvatar(c,avatarCard);
+            drawBadges(c,false,badgesCard);
+            drawBadges(c,true,lockedBadgesCard);
         }
         c.restoreToCount(drawerSave);
     }
 
-    private void drawKinoriumAvatar(Canvas c) {
-        RectF r=avatarCard;
+    private final RectF cinemaContent = new RectF();
+    private void drawCinemaWidget(Canvas c,RectF actual,int id) {
+        if(actual.isEmpty()) return;
+        float nominal=(id<=-2?280:300)*k;
+        if (nominal<=0) return;
+        // Fit typography and icons uniformly. Independent Y scaling distorts
+        // text and makes the focus mark disagree with the visible card.
+        float scale=Math.min(1,actual.height()/nominal);
+        if (scale<=0) return;
+        int save=c.save();
+        c.scale(scale,scale,actual.left,actual.top);
+        cinemaContent.set(actual.left,actual.top,actual.left+actual.width()/scale,
+                actual.top+actual.height()/scale);
+        if(id==-1) drawWeatherCard(c,cinemaContent);
+        else if(id==-2) drawKinoriumAvatar(c,cinemaContent);
+        else if(id==-3 || id==-4) drawBadges(c,id==-4,cinemaContent);
+        else drawDashboard(c,cinemaContent,id,id==6?1:lowerTypes.indexOf(id)+4);
+        c.restoreToCount(save);
+    }
+
+    private void drawKinoriumAvatar(Canvas c,RectF r) {
         if (c.quickReject(r)) return;
         drawerCard(c,r);
         float cx=r.centerX(), cy=r.top+112*k, radius=Math.min(62*k,r.width()*.34f);
@@ -2971,8 +3169,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return new android.graphics.ColorMatrixColorFilter(matrix);
     }
 
-    private void drawBadges(Canvas c, boolean locked) {
-        RectF r = locked ? lockedBadgesCard : badgesCard;
+    private void drawBadges(Canvas c, boolean locked, RectF r) {
         if (c.quickReject(r)) return;
         List<KinoriumBadges.Badge> list = locked ? lockedBadges : badges;
         int index = locked ? lockedBadgeIndex : badgeIndex;
@@ -3051,11 +3248,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         c.drawText(label, cx, cell.top + cell.height() * 0.8f, drawerLabel);
         drawerLabel.setTextSize(23 * k);
         if(f>0.01f) {
+            if (Prefs.selectionStyle()==10) {
+                selectionMark(c,cell,r,f);
+            } else {
             selectionPaint.setStyle(Paint.Style.STROKE);
             selectionPaint.setStrokeWidth(3*k);
             selectionPaint.setColor(Ui.alpha(Accent.EDGE[Prefs.accent()],f));
             c.drawRoundRect(cell,r,r,selectionPaint);
             selectionPaint.setStyle(Paint.Style.FILL);
+            }
         }
     }
 
@@ -3290,6 +3491,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** Sets the springs' targets from the current focus (snap: no animation). */
     private void retarget(boolean snap) {
+        float lineTarget = !sheetOpen && zone == Z_TOP && topIndex >= 0 && topIndex < 3
+                ? topIndex : modeIndex();
+        cinemaTabLine.target = lineTarget;
+        if (snap || !cinema()) cinemaTabLine.snap(lineTarget);
+        float pickTarget = !sheetOpen && zone == Z_PICK_TABS ? pickTabIndex : tab;
+        pickTabLine.target = pickTarget;
+        if (snap) pickTabLine.snap(pickTarget);
+        if (library()) {
+            motionDirty = true;
+            heroDirty = statusDirty = true;
+        }
         revealShelf(snap);
         // Only the group whose focus changed is redrawn (moving along the shelf doesn't redraw the hero or capsule).
         boolean tilesChanged = aim(tileFocus, !sheetOpen && zone == Z_SHELF ? shelfIndex : -1, snap);
@@ -3302,10 +3514,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 | aim(pickTabFocus, !sheetOpen && zone == Z_PICK_TABS ? pickTabIndex : -1, snap);
         heroChanged |= aim(cardFocus, !sheetOpen && zone == Z_CARDS ? cardIndex : -1, snap) | topChanged;
         heroChanged |= aim(cardOpen, cardIndex, snap);
-        float scrollTo = Math.max(0, Math.min(cardIndex - visiblePickCards() / 2, cards.size() - visiblePickCards()));
+        float scrollTo = pickScrollFor(cardIndex);
         heroChanged |= cardScroll.target != scrollTo;
         cardScroll.target = scrollTo;
-        if (snap) cardScroll.snap(scrollTo);
+        if (snap || library()) cardScroll.snap(scrollTo);
         if (picksMode() && !cards.isEmpty()) {
             handler.removeCallbacks(bgFollow);
             handler.postDelayed(bgFollow, BG_FOLLOW_MS);
@@ -3313,7 +3525,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         heroChanged |= aim(watchFocus, !sheetOpen && zone == Z_WATCH ? watchIndex : -1, snap);
         updateTint();
         // The row scrolls so the focused card is at most the third one on screen.
-        float watchTo = Math.max(0, Math.min(watchIndex - 2, watching.size() - VISIBLE_PICK_CARDS));
+        float watchTo = Math.max(0, Math.min(watchIndex - 2, watching.size() - (library() ? 4 : VISIBLE_PICK_CARDS)));
         if (watchScroll.target != watchTo || snap) {
             heroChanged = true;
             if (snap) watchScroll.snap(watchTo); else watchScroll.target = watchTo;
@@ -3899,6 +4111,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         x -= burnX;   // as in hover
         y -= burnY;
+        if (library() && design.apps.contains(x,y)) {
+            zone = Z_LIBRARY_APPS;
+            retarget(false);
+            activate();
+            return;
+        }
+        if (library() && continueMode() && !watching.isEmpty() && design.play.contains(x,y)) {
+            zone = Z_WATCH;
+            retarget(false);
+            activate();
+            return;
+        }
         int hit = topAt(x, y);
         if (hit >= 0) {
             zone = Z_TOP;
@@ -3969,9 +4193,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      * pointer moves. A click takes any card.
      */
     private int cardAt(float x, float y, boolean still) {
+        if (!picksMode() || library() && zone == Z_SHELF && y > 790*k) return -1;
         int hit = hit(cardRects, x, y);
         if (hit < 0 || hit >= cards.size()) return -1;
-        return still && Math.max(0, Math.min(hit - visiblePickCards()/2, cards.size()-visiblePickCards())) != cardScroll.target ? -1 : hit;
+        return still && pickScrollFor(hit) != cardScroll.target ? -1 : hit;
     }
 
     /** The Continue Watching card under a point, if any (only the ones on screen; `still` as in cardAt). */
@@ -3981,7 +4206,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             watchRect(i, hitBox);
             if (hitBox.left > w || hitBox.right <= watchLeftEdge()) continue;
             if (!hitBox.contains(x, y)) continue;
-            return still && Math.max(0, Math.min(i - 2, watching.size() - VISIBLE_PICK_CARDS)) != watchScroll.target ? -1 : i;
+            return still && Math.max(0, Math.min(i - 2, watching.size() - (library() ? 4 : VISIBLE_PICK_CARDS))) != watchScroll.target ? -1 : i;
         }
         return -1;
     }
@@ -3991,6 +4216,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      * screen's edge, and a pointer resting there would scroll the shelf one app at a time to its end.
      */
     private int tileAt(float x, float y) {
+        if (library() && zone != Z_SHELF && !drawerOpen) return -1;
         int last = Math.min(tileRects.length, shelfFirst + Math.min(shelf.size(), shelfVisible));
         for (int i = shelfFirst; i < last; i++) if (tileRects[i].contains(x, y)) return i;
         return -1;
@@ -4308,6 +4534,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         HomeApps.Item it;
         RectF r;
+        if (!sheetOpen && zone == Z_LIBRARY_APPS) {
+            openSheet();
+            return;
+        }
         if (!sheetOpen && zone == WIDGETS) {
             if(widgetIndex>=4 && widgetIndex-4<lowerTypes.size() && lowerTypes.get(widgetIndex-4)==3){
                 dashboard.nextFact(factColumns());drawerDirty=true;drawerLayer.invalidate();wake();return;
@@ -4993,8 +5223,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             return;
         }
         for (int i = 0; i < 3 + lightButtons.size(); i++) out.add(a11yId(Z_TOP, i));
-        if (picksMode()) for (int i = 0; i < tabCount(); i++) out.add(a11yId(Z_PICK_TABS, i));
-        for (int i = 0; i < Math.min(PICK_CAPACITY, cards.size()); i++) out.add(a11yId(Z_CARDS, i));
+        if (library()) out.add(a11yId(Z_LIBRARY_APPS, 0));
+        if (picksMode()) for (int i = 0; i < tabCount(); i++) if (!pickTabRects[i].isEmpty()) out.add(a11yId(Z_PICK_TABS, i));
+        for (int i = 0; i < Math.min(PICK_CAPACITY, cards.size()); i++)
+            if (!library() || !cardRects[i].isEmpty()) out.add(a11yId(Z_CARDS, i));
         if (continueMode()) for (int i = 0; i < watching.size(); i++) out.add(a11yId(Z_WATCH, i));
         if (continueMode() && spokenWatchNote() != null) out.add(a11yId(WATCH_NOTE, 0));   // the row's note, read as text
         for (int i = shelfFirst; i < Math.min(shelf.size(), shelfFirst + shelfVisible); i++) out.add(a11yId(Z_SHELF, i));
@@ -5021,6 +5253,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case GRID:
                 if (i >= others.size()) return "";
                 return label(others, i) + ", " + Ui.trf("{i} of {n}", "i", i + 1, "n", others.size());
+            case Z_LIBRARY_APPS: return "Приложения";
             case Z_TOP:
                 if (reordering && reorderTop && i == topIndex) {
                     return Ui.trf("Moving {app}, position {n} of {total}",
@@ -5087,6 +5320,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 dy = 0;
                 break;
             }
+            case Z_LIBRARY_APPS:
+                if (!library()) return false;
+                a11yRect.set(design.apps);
+                dy = heroLayer.getTranslationY();
+                break;
             case Z_TOP:
                 if (i >= 3 + lightButtons.size()) return false;
                 a11yRect.set(topRects[i]);
@@ -5162,6 +5400,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (menuOpen) return a11yId(MENU_ITEMS, menuIndex);
         if (sheetOpen) return others.isEmpty() ? -1 : a11yId(GRID, gridIndex);
         switch (zone) {
+            case Z_LIBRARY_APPS: return a11yId(Z_LIBRARY_APPS, 0);
             case Z_TOP: return a11yId(Z_TOP, topIndex);
             case Z_PICK_TABS: return a11yId(Z_PICK_TABS, pickTabIndex);
             case Z_CARDS: return cardIndex < cards.size() ? a11yId(Z_CARDS, cardIndex) : -1;
@@ -5237,6 +5476,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case WIDGETS:
                 if (!widgets().contains(i)) return;
                 widgetIndex = i;
+                break;
+            case Z_LIBRARY_APPS:
+                if (!library()) return;
+                if (drawerOpen) closeDrawer();
                 break;
             case Z_TOP:
                 if (i >= 3 + lightButtons.size()) return;
@@ -5329,7 +5572,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void layoutLight() {
         if (lTab == null) return;
-        float pad = 22 * k, x = MARGIN * k - pad;
+        float pad = 22 * k, x = 225 * k;
         for (int i = 0; i < 3; i++) {
             float tw = Math.max(lTabOn.measureText(modeLabel(i)), lTab.measureText(modeLabel(i)));
             topRects[i].set(x, 68 * k, x + tw + 2 * pad, 138 * k);
@@ -5353,6 +5596,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             topRects[3 + i].set(right - bw, cy - b / 2, right, cy + b / 2);
             right -= bw + L_BUTTON_GAP * k;
         }
+        if (styled()) {
+            design.layout(k, topRects, lightButtons.size(), pickTabRects, count, tab, clockMode());
+        }
         float top = L_CARDS_TOP * k, ch = L_CARD_H * k, g = L_CARD_GAP * k, left = MARGIN * k, tall = L_TALL_W * k;
         for (HomeApps.Item it : lightButtons) {
             Symbols.warm(getContext(), it.symbol, 27 * k);
@@ -5371,10 +5617,30 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean youtubeCards() {
         return picksMode() && tab >= 0 && tab < tabCount() && ("youtube".equals(tabKind(tab)) || "kp_recs".equals(dataKind(tab)));
     }
-    private int visiblePickCards() { return youtubeCards() ? 3 : VISIBLE_PICK_CARDS; }
+    private int visiblePickCards() { return library() ? gridColumns()*2 : youtubeCards() ? 3 : VISIBLE_PICK_CARDS; }
+    private int gridColumns() { return youtubeCards() ? 3 : 4; }
+    private int pickScrollFor(int index) {
+        int count = visiblePickCards();
+        if (library()) return index / count * count;
+        return Math.max(0, Math.min(index - count/2, cards.size() - count));
+    }
 
     /** Equal-width cards keep their positions as focus moves. */
     private void layoutCards() {
+        if (library()) {
+            int cols = gridColumns(), page = pickScrollFor(cardIndex);
+            float width = 1420f / cols - 20;
+            float height = youtubeCards() ? width * 9 / 16 : 366;
+            for (int i=0; i<cardRects.length; i++) {
+                RectF rect = cardRects[i];
+                int slot = i - page;
+                if (slot < 0 || slot >= cols*2) { rect.setEmpty(); continue; }
+                float x = 462 + slot % cols * (width + 20);
+                float y = 221 + slot / cols * (height + 56);
+                rect.set(x*k, y*k, (x+width)*k, (y+height)*k);
+            }
+            return;
+        }
         float top = L_CARDS_TOP * k, g = L_CARD_GAP * k;
         int visible=visiblePickCards();
         float tall = ((CONTENT_R - MARGIN) * k - (visible - 1) * g) / visible;
@@ -5498,7 +5764,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         watchTitles = null;
         watchIndex = Math.min(watchIndex, Math.max(0, list.size() - 1));
         boolean lost = zone == Z_WATCH && list.isEmpty() || !picksMode() && (zone == Z_CARDS || zone == Z_PICK_TABS);
-        if (modeChanged && zone != Z_TOP || lost) zone = Z_SHELF;
+        if (modeChanged && zone != Z_TOP || lost) {
+            zone = library() ? Z_TOP : Z_SHELF;
+            if (library()) topIndex = modeIndex();
+        }
         if (modeChanged) {
             updateCards();
             if (bgTo == null && bgFadeAt == 0) neutralGlass();   // the plain background depends on the mode too
@@ -5522,6 +5791,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** Card i's place on screen (without its focus growth), scrolled with the row. */
     private void watchRect(int i, RectF out) {
+        if (library()) {
+            float step = 355;
+            float x = (library() ? 462 : 72) + (i-watchScroll.value)*step;
+            float y = library() ? 550 : 560;
+            out.set(x*k, y*k, (x+step-20)*k, (y+180)*k);
+            return;
+        }
         float step = (WatchArt.W + WATCH_GAP) * k;
         float x = MARGIN * k + i * step - watchScroll.value * step, y = L_CARDS_TOP * k;
         out.set(x, y, x + WatchArt.W * k, y + WatchArt.H * k);
@@ -5557,8 +5833,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (watching.isEmpty()) {
             if (!watchLoaded) return;   // not read yet: saying "nothing" now could be wrong
             String text = emptyWatchText();
-            c.drawText(text, MARGIN * k, (L_CARDS_TOP + 60) * k, lCardMeta);
+            c.drawText(text, (library() ? 470 : MARGIN) * k, (L_CARDS_TOP + 60) * k, lCardMeta);
             return;
+        }
+        if (library()) {
+            WatchNext.Item chosen = watching.get(watchIndex);
+            Bitmap art = watchArt.get(chosen.pictureUri, chosen.pictureKey, chosen.bannerKey, chosen.pkg);
+            design.feature(c, k, art, chosen.title, chosen.progress(), timeLeft(chosen), zone == Z_WATCH);
         }
         if (watchTitles == null || watchTextsK != k || watchTextsGen != Ui.generation) prepareWatchTexts();
         int top = -1;
@@ -5571,11 +5852,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (top >= 0) drawWatchCard(c, top);
         c.restore();
         String note = watchNote();
-        if (note != null) c.drawText(note, MARGIN * k, (L_CARDS_TOP + WatchArt.H + 140) * k, lCardMeta);
+        if (note != null) c.drawText(note, (library() ? 462 : MARGIN) * k,
+                (library() ? 485 : L_CARDS_TOP + WatchArt.H + 140) * k, lCardMeta);
     }
 
     private float watchLeftEdge() {
-        return (MARGIN - 32) * k;
+        return (library() ? 446 : MARGIN - 32) * k;
     }
 
     /** `ink`, or as much nearer black (light backgrounds) or white (dark ones) as it takes for 4.5:1 on `bg`. */
@@ -5661,6 +5943,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.restore();
         }
         focusHalo(c, cell, r, f);
+        if (library() && f > 0.1f) design.outline(c, cell, k);
         if(it.ratingPick==null) {
             it.ratingPick=new Recs.Pick();
             it.ratingPick.title=it.title;
@@ -5928,6 +6211,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void selectTab(int index) {
         if (index == tab) return;
         tab = index;
+        pickTabLine.target=index;
+        if (styled()) layoutLight();
         // A tab opens at its first pick, its row at the start: at once, as sliding back would first show the new
         // tab's cards scrolled to where the last tab was.
         cardIndex = 0;
@@ -6072,13 +6357,43 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         wallpaperShade.setShader(null);
     }
 
+    private void drawPickTabLine(Canvas c) {
+        int count=tabCount();
+        if (count<=0) return;
+        float pos=Math.max(0,Math.min(count-1,pickTabLine.value));
+        int left=-1, right=-1;
+        for(int i=0;i<count;i++) {
+            if(pickTabRects[i].isEmpty()) continue;
+            if(i<=pos) left=i;
+            if(i>=pos) {right=i;break;}
+        }
+        if(left<0) left=right;
+        if(right<0) right=left;
+        if(left<0 || right<0) return;
+        RectF a=pickTabRects[left], b=pickTabRects[right];
+        float t=left==right ? 0 : (pos-left)/(right-left);
+        pickLineRect.set(a.left+(b.left-a.left)*t,a.top+(b.top-a.top)*t,
+                a.right+(b.right-a.right)*t,a.bottom+(b.bottom-a.bottom)*t);
+        design.navigationLine(c,k,pickLineRect,
+                sheetOpen || zone!=Z_TOP || topIndex>=3);
+    }
+
     private void drawLightTop(Canvas c) {
         applyTone();
+        if (styled()) {
+            design.header(c, k, clockMode() ? "" : clockText, modeIndex(), zone == Z_LIBRARY_APPS, zone == Z_SHELF);
+        } else design.brand(c,k,136,103,143);
         titleRight = topRects[2].right;
         for (int i = 0; i < 3; i++) {
             RectF r = topRects[i];
             boolean selected = i == modeIndex();
             float focus = Ui.clamp(topFocus[i].value);
+            if (styled()) {
+                boolean current=cinema() && !sheetOpen && zone==Z_TOP && topIndex>=0 && topIndex<3
+                        ? i==topIndex : selected;
+                design.tab(c, k, r, modeLabel(i), i, current, focus);
+                continue;
+            }
             fill.setShader(null);
             if (selected || focus > 0.01f) {
                 fill.setColor(Accent.FILL[Prefs.accent()]);
@@ -6097,9 +6412,24 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (p == lTabOn) p.setColor(selected || focus > 0.1f ? 0xFFF0FFFC : tone(L_INK, WHITE));
             c.drawText(modeLabel(i), r.centerX() - p.measureText(modeLabel(i)) / 2, r.centerY() + Ui.halfCap(p), p);
         }
+        if (cinema()) {
+            float position = Math.max(0, Math.min(2, cinemaTabLine.value));
+            int from = Math.min(1, (int) position);
+            float t = position - from;
+            RectF a = topRects[from], b = topRects[from + 1];
+            cinemaTabRect.set(a.left + (b.left-a.left)*t, a.top + (b.top-a.top)*t,
+                    a.right + (b.right-a.right)*t, a.bottom + (b.bottom-a.bottom)*t);
+            design.navigationLine(c, k, cinemaTabRect,
+                    !picksMode() || (!sheetOpen && zone==Z_TOP && topIndex<3));
+        }
         lTabOn.setColor(tone(L_INK, WHITE));
         if (clockMode()) {
-            drawClock(c);
+            if (styled()) {
+                refreshDrawerText();
+                design.widgets(c, getContext(), k, clockText, dateText, homeWeather() ? textWeather : null,
+                        weatherTitle, textDays, homeCalendar(), WptvTools.simple(getContext()) ? 0 : Prefs.lowerWidgets(),
+                        !WptvTools.simple(getContext()) && Prefs.showKinoriumWidget(), dashboard);
+            } else drawClock(c);
             if (!WptvTools.simple(getContext()) && playingTab != null) drawPlaying(c);
             return;
         }
@@ -6109,20 +6439,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         for (int i = 0; i < tabCount(); i++) {
             RectF r = pickTabRects[i];
-            float focus = Ui.clamp(pickTabFocus[i].value);
-            if (i == tab || focus > 0.01f) {
-                fill.setShader(null);
-                fill.setColor(Ui.alpha(Accent.FILL[Prefs.accent()], i == tab ? 0.92f : focus * 0.8f));
-                c.drawRoundRect(r, 22 * k, 22 * k, fill);
-                fill.setColor(Ui.alpha(Accent.EDGE[Prefs.accent()], i == tab ? 1f : focus));
-                fill.setStyle(Paint.Style.STROKE);
-                fill.setStrokeWidth(2 * k);
-                c.drawRoundRect(r, 22 * k, 22 * k, fill);
-                fill.setStyle(Paint.Style.FILL);
+            if (r.isEmpty()) continue;
+            int currentTab=!sheetOpen && zone==Z_PICK_TABS ? pickTabIndex : tab;
+            boolean current=i==currentTab;
+            Paint p = current ? pickEmphasis : lTab;
+            if(current) {
+                p.set(lTabOn);
+                p.setTypeface(Ui.bold);
+                p.setTextSize(lTabOn.getTextSize()*1.08f);
             }
-            focusHalo(c, r, 22 * k, focus);
-            Paint p = i == tab || focus > 0.1f ? lTabOn : lTab;
-            if (p == lTabOn) p.setColor(0xFFF0FFFC);
+            p.setColor(current ? WHITE : 0xFFB7BDCA);
             String label = pickTabLabel(i);
             float labelWidth = p.measureText(label);
             c.save();
@@ -6133,9 +6459,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.drawText(label, r.centerX()-labelWidth/2, r.centerY()+Ui.halfCap(p), p);
             c.restore();
         }
+        drawPickTabLine(c);
         lTabOn.setColor(tone(L_INK, WHITE));
         if (cards.isEmpty()) {
-            c.drawText(Ui.tr("No picks available yet."), MARGIN * k, L_CARDS_TOP * k + 55 * k, lCardMeta);
+            c.drawText(Ui.tr("No picks available yet."), (library() ? 470 : MARGIN) * k, L_CARDS_TOP * k + 55 * k, lCardMeta);
             return;
         }
         layoutCards();
@@ -6177,6 +6504,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      */
     private void drawLightCard(Canvas c, int i) {
         RectF base = cardRects[i];
+        if (base.isEmpty()) return;
         if (base.right < -bleed || base.left > getWidth() + bleed) return;   // slid off screen
         Recs.Pick p = i < cards.size() ? cards.get(i) : null;
         float v = cardFocus[i].value, f = Ui.clamp(v), s = 1;
@@ -6235,7 +6563,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.restore();
         }
         focusHalo(c, cell, r, f);
+        if (library() && f > 0.1f) design.outline(c, cell, k);
         drawRating(c,p,cell);
+        if (library() && p != null) {
+            design.caption(c, cell, k, p.title, p.meta, f);
+            return;
+        }
         // The cards peeking in at the sides show only their image: their text would start off screen.
         if (p == null || base.left < 0 || base.left > (CONTENT_R - 100) * k) return;
         org.json.JSONObject details=FilmDetails.get(p,this);
@@ -6294,32 +6627,39 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             float f = Ui.clamp(topFocus[3 + i].value), s = 1 + 0.1f * f + LIFT_GROW * lift, rad = 24*k*s;
             cell.set(r.centerX()-r.width()*s/2,r.centerY()-r.height()*s/2,
                     r.centerX()+r.width()*s/2,r.centerY()+r.height()*s/2);
-            tmp.set(cell);
-            tmp.offset(0, (6 + 8 * f) * k);
-            shadow.setColor(Ui.alpha(0xFF000000, tone(0.1f, 0.3f) + tone(0.14f, 0.2f) * f));
-            shadows.draw(c, tmp, rad, SHADOW_BLUR * k, shadow);
-            scene.liquid(c, cell, rad, tone(glassLight(), SMOKE), tone(0.55f, 0.5f), tone(0.02f, 0.01f), 12 * k, 8 * k,
-                    tone(0.6f, 0.45f), 1 - f);
-            if (f > 0.01f) {
-                fill.setShader(null);
-                fill.setColor(Ui.alpha(0xFFFFFFFF, f));
-                c.drawRoundRect(cell,rad,rad,fill);
+            if (cinema()) {
+                design.cinemaButton(c, cell, rad, k, f);
+            } else {
+                tmp.set(cell);
+                tmp.offset(0, (6 + 8 * f) * k);
+                shadow.setColor(Ui.alpha(0xFF000000, tone(0.1f, 0.3f) + tone(0.14f, 0.2f) * f));
+                shadows.draw(c, tmp, rad, SHADOW_BLUR * k, shadow);
+                scene.liquid(c, cell, rad, tone(glassLight(), SMOKE), tone(0.55f, 0.5f), tone(0.02f, 0.01f), 12 * k, 8 * k,
+                        tone(0.6f, 0.45f), 1 - f);
+                if (f > 0.01f) {
+                    fill.setShader(null);
+                    fill.setColor(Ui.alpha(0xFFFFFFFF, f));
+                    c.drawRoundRect(cell,rad,rad,fill);
+                }
             }
             Symbols.draw(getContext(), c, it.symbol, cell.centerX(), cell.centerY(), 27 * k * s,
-                    blend(tone(L_INK, 0xEBFFFFFF), L_INK, f));
+                    cinema() ? WHITE : blend(styled() ? WHITE : tone(L_INK, 0xEBFFFFFF), L_INK, f));
             if (f > 0.01f) {
                 String label = it.label;
                 float half = lTip.measureText(label) / 2;
-                float x = Math.min(r.centerX(), CONTENT_R * k - half);
+                float x = Math.max(half + 12*k, Math.min(r.centerX(), CONTENT_R * k - half));
+                if (cinema()) lTip.setColor(Accent.EDGE[Prefs.accent()]);
                 lTip.setAlpha(Math.round(255 * f));
-                c.drawText(label, x, r.bottom + (40 + 4 * f) * k, lTip);
+                c.drawText(label, x, library() ? r.top - 26*k : r.bottom + (40 + 4 * f) * k, lTip);
+                if (cinema()) lTip.setColor(0xF2FFFFFF);
             }
             if (transform) c.restore();
         }
         float cy = L_BUTTON_CY * k;
         if (sleepText.isEmpty()) return;
         // No buttons: the countdown keeps left of the small clock.
-        float right = (lightButtons.isEmpty() ? CONTENT_R * k : topRects[3].left) - 28 * k;
+        float right = library() ? 390*k : (lightButtons.isEmpty() ? CONTENT_R * k : topRects[3].left) - 28 * k;
+        if (library()) cy = 760*k;
         float tw = lQuote.measureText(sleepText), size = lQuote.getTextSize();
         c.drawText(sleepText, right - tw, cy + Ui.halfCap(lQuote), lQuote);
         Symbols.draw(getContext(), c, "bedtime", right - tw - size * 0.9f, cy, size, lQuote.getColor());
@@ -6332,7 +6672,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int color = Ui.alpha(tone(L_INK, 0xEBFFFFFF), 0.85f);
         float x = MARGIN * k;
         // The top title ("For You", or "Continue Watching") is on this line too: the icons start after it, not on it.
-        x = topRects[2].right + gap;
+        x = library() ? 60*k : topRects[2].right + gap;
         if (network != 0) x = drawStatusIcon(c, network == 2 ? "ethernet" : "wifi", x, height, gap, color);
         if (bluetoothConnected) x = drawStatusIcon(c, "bluetooth", x, height, gap, color);
         if (usbConnected) drawStatusIcon(c, "usb", x, height, gap, color);
@@ -6349,11 +6689,60 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private float drawStatusIcon(Canvas c, String name, float left, float height, float gap, int color) {
         float size = Symbols.pointSizeForHeight(getContext(), name, height * statusScale(name));
         float width = Symbols.width(getContext(), name, size);
-        Symbols.draw(getContext(), c, name, left + width / 2, L_BUTTON_CY * k, size, color);
+        Symbols.draw(getContext(), c, name, left + width / 2, (library() ? 700 : cinema() ? 60 : L_BUTTON_CY) * k, size, color);
         return left + width + gap;
     }
 
+    private boolean moveLibrary(int dx, int dy) {
+        if (zone == Z_LIBRARY_APPS) {
+            if (dy < 0) { zone = Z_TOP; topIndex = 2; }
+            else if (dy > 0 && !lightButtons.isEmpty()) { zone = Z_TOP; topIndex = 3; }
+            else if (dx > 0 || dy > 0) zone = Z_SHELF;
+            return true;
+        }
+        if (zone == Z_TOP) {
+            if (topIndex >= 3) {
+                if (dy < 0) zone = Z_LIBRARY_APPS;
+                else if (dy > 0) zone = Z_SHELF;
+                else topIndex = Math.max(3, Math.min(2+lightButtons.size(), topIndex+dx));
+            } else if (dx > 0) {
+                if (topIndex != modeIndex()) selectMode(topIndex);
+                if (picksMode()) { zone = Z_PICK_TABS; pickTabIndex = tab; }
+                else if (continueMode() && !watching.isEmpty()) zone = Z_WATCH;
+                else zone = Z_SHELF;
+            } else if (topIndex == 2 && dy > 0) zone = Z_LIBRARY_APPS;
+            else topIndex = Math.max(0, topIndex+dy);
+            return true;
+        }
+        if (zone == Z_CARDS) {
+            int cols = gridColumns();
+            if (dx < 0 && cardIndex % cols == 0) {
+                zone = Z_TOP; topIndex = modeIndex();
+            } else if (dy < 0 && cardIndex < cols) {
+                zone = Z_PICK_TABS; pickTabIndex = tab;
+            } else if (dy > 0 && (cardIndex / cols + 1)*cols >= cards.size()) zone = Z_SHELF;
+            else cardIndex = Math.max(0, Math.min(cards.size()-1, cardIndex+dx+cols*dy));
+            return true;
+        }
+        if (zone == Z_SHELF && dy < 0 && picksMode() && !cards.isEmpty()) {
+            zone = Z_CARDS;
+            return true;
+        }
+        if (dx < 0 && (zone == Z_PICK_TABS && pickTabIndex == 0 || zone == Z_WATCH && watchIndex == 0
+                || zone == Z_SHELF && shelfIndex == 0)) {
+            zone = Z_TOP;
+            topIndex = modeIndex();
+            return true;
+        }
+        return false;
+    }
+
     private boolean moveLight(int dx, int dy) {
+        if (library() && moveLibrary(dx, dy)) {
+            retarget(false);
+            click.move();
+            return true;
+        }
         switch (zone) {
             case Z_SHELF:
                 if (dy >= 0) return false;

@@ -22,7 +22,7 @@ import android.widget.Toast;
 /** A small remote-friendly panel: no images, network requests, blur or continuously running animations. */
 public final class QuickSettingsActivity extends Activity {
     private static final int INK = 0xffedf3fc, PANEL = 0xff101a29;
-    private static final int FOCUS = 0xffdceaff, FOCUS_INK = 0xff122540;
+    private static final int FOCUS = 0xffdceaff, FOCUS_INK = 0xffffffff;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -113,7 +113,11 @@ public final class QuickSettingsActivity extends Activity {
 
     private GradientDrawable shape(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
+        if (color==FOCUS || color==PANEL) {
+            drawable.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+            drawable.setColors(color==FOCUS ? SettingsWidgets.FOCUS : new int[]{0xff0a1934,0xff1a1035});
+            drawable.setStroke(dp(1),color==FOCUS ? 0xff96caff : 0x405bbfff);
+        } else drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
         return drawable;
     }

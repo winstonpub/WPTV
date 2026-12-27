@@ -34,12 +34,12 @@ final class KeyboardAppearance {
             edge=a;stroke=2;
         }else if(i==13){
             g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    key?new int[]{0x70557588,0x50304759}:new int[]{0x403c5261,0x30202c39});
-            edge=0x889fc4d8;
+                    key?new int[]{0x8866829c,0x60303d58}:new int[]{0x70435a71,0x50202c43});
+            edge=0xaac7d9ef;
         }else if(i==14){
             g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    key?new int[]{0x80566069,0x70414a53}:new int[]{0x80404a54,0x70404952});
-            edge=0x8895a4b2;
+                    key?new int[]{0x905e5778,0x80504866}:new int[]{0x90302b4c,0x80282040});
+            edge=0x99d6c9e8;
         }else{
             int base=0xff17212b, face=0xff344b50;
             switch(i){
@@ -87,6 +87,7 @@ final class KeyboardAppearance {
             canvas.drawLine(cx-r*.45f,cy+r,cx+r*.45f,cy+r,paint);
             paint.setStrokeWidth(stroke);paint.setStyle(old);return;
         }
+        if(label.equals("ABC") || label.equals("АБВ")) label=LANGUAGE;
         if(LANGUAGE.equals(label)){
             float cx=x+width/2,cy=y+height/2,r=Math.min(width,height)*.34f;
             android.graphics.Paint.Style old=paint.getStyle();

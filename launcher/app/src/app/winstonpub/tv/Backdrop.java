@@ -268,12 +268,10 @@ final class Backdrop {
         return Bitmap.createBitmap(b, (b.getWidth() - cw) / 2, (b.getHeight() - ch) / 2, cw, ch);
     }
 
-    /** Copies it to GPU memory (cheap to draw; the process doesn't keep the pixels). */
+    /** Keep artwork compatible with both software and hardware Canvas.
+     * Canvas uploads it to the GPU when hardware rendering is available. */
     static Bitmap gpu(Bitmap b) {
-        Bitmap g = b.copy(Bitmap.Config.HARDWARE, false);
-        if (g == null) return b;
-        b.recycle();
-        return g;
+        return b;
     }
 
     /** Blends with a near-black (the darkest gray of Apple's dark-mode backgrounds), keeping the photo's tint. */

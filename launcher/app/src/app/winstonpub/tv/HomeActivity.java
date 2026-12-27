@@ -174,6 +174,8 @@ public class HomeActivity extends Activity {
         super.onResume();
         if(displayPacing==null) displayPacing=new DisplayPacing(this);
         displayPacing.start();
+        // The TV may have returned from YouTube through its own Home button.
+        if(NowPlaying.allowed(this)) YoutubeSession.captureOnReturn(this);
         YoutubeSession.returned(this);
         resumed = true;
         // TCL's Android 11 records the home activity as translucent (occludesParent=false) whatever its theme says:

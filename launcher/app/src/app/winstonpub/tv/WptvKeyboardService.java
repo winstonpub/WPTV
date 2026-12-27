@@ -232,6 +232,11 @@ public final class WptvKeyboardService extends InputMethodService {
                 } else {shifted=!shifted;lastShiftTap=shifted?now:0;}
                 render(); return;
             case "?123": symbols=true; shifted=false; capsLocked=false; lastShiftTap=0; render(); return;
+            case KeyboardLayout.LEFT: case KeyboardLayout.RIGHT:
+                int keyCode=label.equals(KeyboardLayout.LEFT)?KeyEvent.KEYCODE_DPAD_LEFT:KeyEvent.KEYCODE_DPAD_RIGHT;
+                input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,keyCode));
+                input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,keyCode));
+                break;
             case "ABC": case "АБВ":
                 if(symbols) symbols=false; else russian=!russian;
                 shifted=false; capsLocked=false; lastShiftTap=0; render(); return;

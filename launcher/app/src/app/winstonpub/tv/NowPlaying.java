@@ -60,9 +60,11 @@ public class NowPlaying extends NotificationListenerService {
     /** Whether Android lets us read the sessions: our listener is allowed. */
     static boolean allowed(Context c) {
         try {
-            c.getSystemService(MediaSessionManager.class).getActiveSessions(component(c));
+            MediaSessionManager manager=c.getSystemService(MediaSessionManager.class);
+            if(manager==null)return false;
+            manager.getActiveSessions(component(c));
             return true;
-        } catch (SecurityException e) {
+        } catch (RuntimeException e) {
             return false;
         }
     }
@@ -94,6 +96,7 @@ public class NowPlaying extends NotificationListenerService {
         void start() {
             if (on || !Prefs.nowPlaying()) return;   // off in Home Settings: nothing watched at all
             MediaSessionManager m = context.getSystemService(MediaSessionManager.class);
+            if(m==null)return;
             try {
                 m.addOnActiveSessionsChangedListener(this, component(context), handler);
                 on = true;
@@ -111,7 +114,8 @@ public class NowPlaying extends NotificationListenerService {
         void stop() {
             if (!on) return;
             on = false;
-            context.getSystemService(MediaSessionManager.class).removeOnActiveSessionsChangedListener(this);
+            MediaSessionManager manager=context.getSystemService(MediaSessionManager.class);
+            if(manager!=null)try{manager.removeOnActiveSessionsChangedListener(this);}catch(RuntimeException ignored){}
             onActiveSessionsChanged(null);
         }
 
@@ -137,7 +141,8 @@ public class NowPlaying extends NotificationListenerService {
                         || state == PlaybackState.STATE_CONNECTING) {
                     now = describe(mc);
                     MediaMetadata m = mc.getMetadata();
-                    CharSequence t = m == null ? null : m.getDescription().getTitle();
+                    MediaDescription description=m==null?null:m.getDescription();
+                    CharSequence t=description==null?null:description.getTitle();
                     nowTitle = now == null ? null : TextUtils.isEmpty(t) ? mc.getPackageName() : t.toString().trim();
                     break;
                 }

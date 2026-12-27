@@ -131,7 +131,55 @@ final class WatchNext {
     }
 
     // Use only an actual unfinished session from the YouTube app. Opening a clip is not proof of playback.
-    private static volatile Item youtubeItem;
+    private static final String YOUTUBE_HISTORY="youtube_progress_v1";
+    private static final String YOUTUBE_PACKAGE="com.google.android.youtube.tv";
+    private static synchronized void rememberYoutube(Context c,Item item,boolean finished) {
+        android.content.SharedPreferences prefs=c.getSharedPreferences(YOUTUBE_HISTORY,Context.MODE_PRIVATE);
+        org.json.JSONArray old;
+        try {old=new org.json.JSONArray(prefs.getString("items","[]"));}catch(Exception e){old=new org.json.JSONArray();}
+        String key=item.intent!=null?item.intent:item.title;
+        if(!finished && old.length()>0) {
+            org.json.JSONObject latest=old.optJSONObject(0);
+            if(latest!=null && key.equals(latest.optString("key"))
+                    && item.engaged-latest.optLong("engaged")<15000
+                    && Math.abs(item.position-latest.optLong("position"))<15000)return;
+        }
+        org.json.JSONArray next=new org.json.JSONArray();
+        if(!finished) {
+            org.json.JSONObject row=new org.json.JSONObject();
+            try {
+                row.put("key",key);row.put("title",item.title);row.put("intent",item.intent);
+                row.put("picture",item.picture());row.put("duration",item.duration);
+                row.put("position",item.position);row.put("engaged",item.engaged);
+                next.put(row);
+            } catch(org.json.JSONException ignored){return;}
+        }
+        for(int i=0;i<old.length() && next.length()<PER_APP;i++){
+            org.json.JSONObject row=old.optJSONObject(i);
+            if(row!=null && !key.equals(row.optString("key")))next.put(row);
+        }
+        prefs.edit().putString("items",next.toString()).apply();
+    }
+    private static List<Item> savedYoutube(Context c) {
+        List<Item> out=new ArrayList<>();
+        try {
+            org.json.JSONArray rows=new org.json.JSONArray(c.getSharedPreferences(YOUTUBE_HISTORY,Context.MODE_PRIVATE).getString("items","[]"));
+            for(int i=0;i<rows.length() && out.size()<PER_APP;i++){
+                org.json.JSONObject row=rows.optJSONObject(i);
+                if(row==null || row.optString("title").isEmpty())continue;
+                String intent=row.optString("intent","");
+                String picture=row.optString("picture","");
+                Item item=new Item(YOUTUBE_PACKAGE,null,picture.isEmpty()?null:picture);
+                item.title=row.optString("title");item.intent=intent.isEmpty()?null:intent;
+                item.youtubeSearch=item.intent==null;
+                if(item.youtubeSearch)item.episode="Поиск по названию";
+                item.duration=row.optLong("duration");item.position=row.optLong("position");
+                item.engaged=row.optLong("engaged");
+                if(item.progress()>0)out.add(item);
+            }
+        } catch(org.json.JSONException ignored){}
+        return out;
+    }
     static void captureYoutube(Context c) {
         String pkg="com.google.android.youtube.tv";
 
@@ -150,12 +198,16 @@ final class WatchNext {
                 if(state.getState()==android.media.session.PlaybackState.STATE_PLAYING && state.getLastPositionUpdateTime()>0)
                     pos+=Math.max(0,android.os.SystemClock.elapsedRealtime()-state.getLastPositionUpdateTime())*state.getPlaybackSpeed();
                 android.media.MediaDescription description=meta.getDescription();
+                if(description==null)continue;
                 String id=description.getMediaId();
                 Uri uri=description.getMediaUri();
                 if(uri!=null && uri.isHierarchical() && uri.getQueryParameter("v")!=null)id=uri.getQueryParameter("v");
                 if(description.getTitle()==null)continue;
                 if(pos>=duration-2000){
-                    if(youtubeItem!=null && youtubeItem.title.contentEquals(description.getTitle()))youtubeItem=null;
+                    Item finished=new Item(pkg,null,null);
+                    finished.title=description.getTitle().toString();
+                    if(id!=null && id.matches("[A-Za-z0-9_-]{11}"))finished.intent="https://www.youtube.com/watch?v="+id;
+                    rememberYoutube(c,finished,true);
                     continue;
                 }
                 if(pos<3000)continue;
@@ -164,7 +216,7 @@ final class WatchNext {
                 item.title=description.getTitle().toString();
                 item.duration=duration; item.position=pos; item.engaged=System.currentTimeMillis();
                 if(direct)item.intent="https://www.youtube.com/watch?v="+id; else {item.episode="Поиск по названию"; item.youtubeSearch=true;}
-                youtubeItem=item; return;
+                rememberYoutube(c,item,false); return;
             }
         } catch(SecurityException ignored) {
             // Notification access is optional and is never enabled here.
@@ -178,7 +230,7 @@ final class WatchNext {
     /** Read providers off the main thread, reversing each service's published order. */
     static List<Item> load(Context c) {
         Plex.Lists plex = Plex.lists(c);   // signed in to Plex, with or without the TV's lists
-        if (!allowed(c) && plex.watching.isEmpty()) return Collections.emptyList();
+        if (!allowed(c) && plex.watching.isEmpty() && !NowPlaying.allowed(c)) return Collections.emptyList();
         List<Item> all = new ArrayList<>();
         if (allowed(c)) {
             ContentResolver cr = c.getContentResolver();
@@ -196,9 +248,13 @@ final class WatchNext {
             }
         }
         if(NowPlaying.allowed(c)){
-            Item saved=youtubeItem;
-            if(saved!=null && System.currentTimeMillis()-saved.engaged<86400000L
-                    && all.stream().noneMatch(i->saved.pkg.equals(i.pkg))) all.add(saved);
+            Set<String> present=new HashSet<>();
+            for(Item item:all)if(YOUTUBE_PACKAGE.equals(item.pkg))
+                present.add(item.intent!=null?item.intent:item.title);
+            for(Item saved:savedYoutube(c)){
+                String key=saved.intent!=null?saved.intent:saved.title;
+                if(present.add(key))all.add(saved);
+            }
         }
         Set<String> off = Prefs.watchOff(), hidden = Prefs.watchHidden();
         if (!plex.watching.isEmpty()) {

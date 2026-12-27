@@ -38,8 +38,8 @@ final class Scene {
     private int w = 1, h = 1, lw = 1, lh = 1;
     private float speed = 1, baseDim, dim, time;
     private boolean auroraDirty = true, imageFrost, imageGlass;
-    private Bitmap frostImage, glassA, glassB;
-    private BitmapShader glassShaderA;
+    private Bitmap frostImage, glassA, glassB, liquidImage;
+    private BitmapShader glassShaderA, liquidFrostShader, liquidImageShader;
     private final boolean withGlass;
 
     // --- Without AGSL: the glass drawn with bitmaps
@@ -50,6 +50,126 @@ final class Scene {
     private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix softMatrix = new Matrix();
     private final RectF sheenRect = new RectF();
+    private final Paint liquidDecor = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final Matrix decorMatrix = new Matrix();
+    private android.graphics.LinearGradient liquidWash, liquidRim;
+    private android.graphics.RadialGradient liquidGlow;
+    private android.graphics.LinearGradient bevelLight, glint;
+    private final android.graphics.Path bevelPath = new android.graphics.Path(), glintPath = new android.graphics.Path();
+    private final RectF bevelOuter = new RectF(), bevelInner = new RectF(), glintBox = new RectF();
+    private static final android.graphics.ColorMatrixColorFilter BEVEL_COLOR = bevelColor();
+    private static android.graphics.ColorMatrixColorFilter bevelColor() {
+        android.graphics.ColorMatrix saturation=new android.graphics.ColorMatrix();
+        saturation.setSaturation(1.55f);
+        android.graphics.ColorMatrix light=new android.graphics.ColorMatrix(new float[]{
+                1.10f,0,0,0,7, 0,1.10f,0,0,7, 0,0,1.10f,0,7, 0,0,0,1,0});
+        light.postConcat(saturation);
+        return new android.graphics.ColorMatrixColorFilter(light);
+    }
+
+    /** Clear glass with a refracted bevel. The light in the bevel comes from the
+     * background image; the polished surfaces add only neutral reflections. */
+    void liquidGlass(Canvas c, RectF r, float radius) {
+        if (r.isEmpty()) return;
+        if (liquidWash==null) {
+            liquidWash=new android.graphics.LinearGradient(0,0,0,1,
+                    new int[]{0x35383c48,0x141c202a,0x35171a23},
+                    new float[]{0,.48f,1},Shader.TileMode.CLAMP);
+            liquidRim=new android.graphics.LinearGradient(0,0,0,1,
+                    new int[]{0xf0ffffff,0x70ffffff,0x40ffffff,0xc0ffffff},
+                    new float[]{0,.28f,.72f,1},Shader.TileMode.CLAMP);
+            liquidGlow=new android.graphics.RadialGradient(.12f,0,0.82f,
+                    new int[]{0x38ffffff,0x10ffffff,0x00ffffff},
+                    new float[]{0,.35f,1},Shader.TileMode.CLAMP);
+            bevelLight=new android.graphics.LinearGradient(0,0,1,1,
+                    new int[]{0xeeffffff,0x36ffffff,0x12ffffff,0xaaffffff,0x35ffffff},
+                    new float[]{0,.24f,.56f,.82f,1},Shader.TileMode.CLAMP);
+            glint=new android.graphics.LinearGradient(0,0,1,0,
+                    new int[]{0x00ffffff,0x35ffffff,0xeaffffff,0x52ffffff,0x00ffffff},
+                    new float[]{0,.22f,.48f,.72f,1},Shader.TileMode.CLAMP);
+        }
+        float shortSide=Math.min(r.width(),r.height());
+        float rad=Math.min(Math.max(radius,shortSide*.14f),shortSide*.5f);
+        float band=Math.max(2,Math.min(rad*.27f,shortSide*.045f));
+        BitmapShader detailed=imageGlass ? liquidImageShader : null;
+        BitmapShader source=detailed!=null ? detailed : imageFrost ? (glass==null ? softShaderFrost : liquidFrostShader) : null;
+        float sourceW=detailed!=null ? Backdrop.GW : glass==null ? Backdrop.FW/(float)SOFT_FROST : Backdrop.FW;
+        float sourceH=detailed!=null ? Backdrop.GH : glass==null ? Backdrop.FH/(float)SOFT_FROST : Backdrop.FH;
+        if (source!=null) {
+            drawThrough(c,r,rad,source,sourceW,sourceH,.68f);
+        }
+        // Magnify the background within the curved rim to suggest refraction.
+        bevelOuter.set(r);
+        bevelInner.set(r);
+        bevelInner.inset(band,band);
+        if (source!=null && !bevelInner.isEmpty()) {
+            bevelPath.reset();
+            bevelPath.setFillType(android.graphics.Path.FillType.EVEN_ODD);
+            bevelPath.addRoundRect(bevelOuter,rad,rad,android.graphics.Path.Direction.CW);
+            bevelPath.addRoundRect(bevelInner,Math.max(1,rad-band),Math.max(1,rad-band),
+                    android.graphics.Path.Direction.CW);
+            int save=c.save();
+            c.clipPath(bevelPath);
+            c.scale(1.09f,1.15f,r.centerX(),r.centerY());
+            softPaint.setColorFilter(BEVEL_COLOR);
+            drawThrough(c,r,rad,source,sourceW,sourceH,.98f);
+            softPaint.setColorFilter(null);
+            c.restoreToCount(save);
+        }
+        liquidDecor.setStyle(Paint.Style.FILL);
+        liquidDecor.setColor(Color.WHITE);
+        decorMatrix.setScale(1,r.height());
+        decorMatrix.postTranslate(0,r.top);
+        liquidWash.setLocalMatrix(decorMatrix);
+        liquidDecor.setShader(liquidWash);
+        c.drawRoundRect(r,rad,rad,liquidDecor);
+        decorMatrix.setScale(r.width(),r.height());
+        decorMatrix.postTranslate(r.left,r.top);
+        liquidGlow.setLocalMatrix(decorMatrix);
+        liquidDecor.setShader(liquidGlow);
+        c.drawRoundRect(r,rad,rad,liquidDecor);
+        // A single fine bevel keeps the glass edge subtle.
+        liquidDecor.setStyle(Paint.Style.STROKE);
+        bevelLight.setLocalMatrix(decorMatrix);
+        liquidDecor.setShader(bevelLight);
+        liquidDecor.setStrokeWidth(Math.max(1,band*.18f));
+        bevelOuter.set(r);
+        bevelOuter.inset(band*.38f,band*.38f);
+        c.drawRoundRect(bevelOuter,rad-band*.38f,rad-band*.38f,liquidDecor);
+        decorMatrix.setScale(1,r.height());
+        decorMatrix.postTranslate(0,r.top);
+        liquidRim.setLocalMatrix(decorMatrix);
+        liquidDecor.setShader(liquidRim);
+        liquidDecor.setStyle(Paint.Style.STROKE);
+        liquidDecor.setStrokeWidth(Math.max(1,Math.min(2,r.height()*.006f)));
+        c.drawRoundRect(r,rad,rad,liquidDecor);
+        // Short curved reflections on opposite corners.
+        glintBox.set(r);
+        glintBox.inset(band*.48f,band*.48f);
+        decorMatrix.setScale(Math.max(1,rad*2.7f),1);
+        decorMatrix.postTranslate(r.left,r.top);
+        glint.setLocalMatrix(decorMatrix);
+        liquidDecor.setShader(glint);
+        liquidDecor.setStrokeWidth(Math.max(1,band*.22f));
+        float gr=Math.max(1,rad-band*.48f);
+        glintPath.reset();
+        glintPath.moveTo(glintBox.left,glintBox.top+gr);
+        bevelOuter.set(glintBox.left,glintBox.top,glintBox.left+2*gr,glintBox.top+2*gr);
+        glintPath.arcTo(bevelOuter,180,90,false);
+        glintPath.lineTo(Math.min(glintBox.right,glintBox.left+rad*2.7f),glintBox.top);
+        c.drawPath(glintPath,liquidDecor);
+        decorMatrix.setScale(Math.max(1,rad*2.7f),1);
+        decorMatrix.postTranslate(r.right-rad*2.7f,r.bottom);
+        glint.setLocalMatrix(decorMatrix);
+        glintPath.reset();
+        glintPath.moveTo(glintBox.right,glintBox.bottom-gr);
+        bevelOuter.set(glintBox.right-2*gr,glintBox.bottom-2*gr,glintBox.right,glintBox.bottom);
+        glintPath.arcTo(bevelOuter,0,90,false);
+        glintPath.lineTo(Math.max(glintBox.left,glintBox.right-rad*2.7f),glintBox.bottom);
+        c.drawPath(glintPath,liquidDecor);
+        liquidDecor.setShader(null);
+        liquidDecor.setStyle(Paint.Style.FILL);
+    }
     private int[] softPxA, softPxB, softPxFrost;         // reused pixel buffers
     private Bitmap softA, softB, softFrost;               // reused small bitmaps
     private BitmapShader softShaderA, softShaderB, softShaderFrost;   // remade after each setPixels (a shader keeps the pixels as they were)
@@ -60,14 +180,20 @@ final class Scene {
     }
 
     Scene(boolean withGlass) {
+        this(withGlass, true);
+    }
+
+    Scene(boolean withGlass, boolean useShaders) {
         this.withGlass = withGlass;
         try {
+            if (useShaders) {
             aurora = new RuntimeShader(Shaders.AURORA);
             glass = new RuntimeShader(Shaders.GLASS);
             liquid = new RuntimeShader(Shaders.LIQUID);
             auroraPaint.setShader(aurora);
             glassPaint.setShader(glass);
             liquidPaint.setShader(liquid);
+            }
         } catch (RuntimeException | LinkageError e) {   // Android 8 to 12: no AGSL, flat look instead
             AppLog.w("shader unavailable, using gradient: " + e.getMessage());
             aurora = null;
@@ -155,6 +281,8 @@ final class Scene {
         imageGlass = true;
         glassMix = 0;
         if (liquid == null) {           // no AGSL (Android 8 to 12): the bitmaps path reads small soft copies instead
+            liquidImage=fill(liquidImage,from);
+            liquidImageShader=linear(liquidImage);
             if (softPxA == null) softPxA = new int[SW * SH];
             if (softA == null) softA = Bitmap.createBitmap(SW, SH, Bitmap.Config.ARGB_8888);
             softShaderA = soften(from, Backdrop.GW, SOFT, SW, SH, softPxA, softA);
@@ -168,6 +296,7 @@ final class Scene {
             return;
         }
         glassA = fill(glassA, from);
+        liquidImageShader=linear(glassA);
         if (to != null) glassB = fill(glassB, to);
         glassShaderA = linear(glassA);
         liquid.setInputShader("imageA", glassShaderA);
@@ -270,6 +399,7 @@ final class Scene {
         frostImage.setPixels(pixels, 0, Backdrop.FW, 0, 0, Backdrop.FW, Backdrop.FH);
         BitmapShader s = new BitmapShader(frostImage, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         s.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+        liquidFrostShader=s;
         glass.setInputShader("frost", s);
         setFrostScale();
     }

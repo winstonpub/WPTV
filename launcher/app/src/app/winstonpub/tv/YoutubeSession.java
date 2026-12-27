@@ -37,6 +37,13 @@ final class YoutubeSession {
     }
     private static final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private static Runnable sample;
+    private static final java.util.concurrent.ExecutorService reader=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicBoolean reading=new java.util.concurrent.atomic.AtomicBoolean();
+    static void captureOnReturn(Context c){
+        Context app=c.getApplicationContext();
+        if(!reading.compareAndSet(false,true))return;
+        reader.execute(()->{try{WatchNext.captureYoutube(app);}finally{reading.set(false);}});
+    }
     static void observe(Context c){
         if(sample!=null)handler.removeCallbacks(sample);
         Context app=c.getApplicationContext();
@@ -44,7 +51,7 @@ final class YoutubeSession {
         sample=new Runnable(){
             public void run(){
                 if(!launched || sample!=this)return;
-                WatchNext.captureYoutube(app);
+                captureOnReturn(app);
                 handler.postDelayed(this,4000);
             }
         };

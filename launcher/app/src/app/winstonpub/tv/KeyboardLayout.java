@@ -3,6 +3,7 @@ package app.winstonpub.tv;
 /** Shared keyboard rows used by the input method and its settings preview. */
 final class KeyboardLayout {
     static final String SHIFT="⇧", SHIFT_LOCK="⇧🔒", DELETE="⌫", SPACE="Пробел", DONE="Готово", MIC="Микрофон";
+    static final String LEFT="◀", RIGHT="▶";
     static final int ACTION_WIDTH_DP=64;
     static final String[] CLIPBOARD={"Копировать","Вставить","Выделить всё",MIC};
     static boolean action(String label) {
@@ -30,14 +31,14 @@ final class KeyboardLayout {
             }
         }
         return new String[][]{rows[0],rows[1],rows[2],
-            {symbols?"АБВ":"?123",russian?"ABC":"АБВ",SPACE,",",".",DONE}};
+            {symbols?"АБВ":"?123",russian?"ABC":"АБВ",LEFT,SPACE,RIGHT,",",".",DONE}};
     }
     private static String[] append(String[] row,String key) {
         String[] result=java.util.Arrays.copyOf(row,row.length+1); result[row.length]=key; return result;
     }
     static float weight(String key) {
-        if(key.equals(SPACE)) return 4.2f;
-        if(key.equals(DONE)) return 2.4f;
+        if(key.equals(SPACE)) return 2.8f;
+        if(key.equals(DONE)) return 1.8f;
         if(key.equals(SHIFT) || key.equals(DELETE) || key.equals("?123") || key.equals("АБВ") || key.equals("ABC")) return 1.5f;
         return 1;
     }

@@ -79,8 +79,12 @@ public final class CompanionReceiverActivity extends Activity {
         if (!link.start(this)) { code.setText("Нет сети"); return; }
         text(details, "При ручном подключении сравните отпечаток ТВ с телефоном", 12, 0xffaebdc8, false);
         text(details, link.fingerprint(), 12, 0xffaebdc8, false);
-        android.widget.Button phones=new android.widget.Button(this);
+        TextView phones=new TextView(this);
         phones.setText("Подключённые телефоны");
+        phones.setTextColor(0xffffffff);phones.setTextSize(18);phones.setGravity(Gravity.CENTER);
+        phones.setFocusable(true);phones.setPadding(dp(16),dp(10),dp(16),dp(10));
+        phones.setBackground(SettingsWidgets.menuRow(this,false));
+        phones.setOnFocusChangeListener((v,f)->v.setBackground(SettingsWidgets.menuRow(this,f)));
         phones.setOnClickListener(v -> showPhones(link));
         content.addView(phones);
         String pin = link.code();
@@ -117,13 +121,17 @@ public final class CompanionReceiverActivity extends Activity {
         String[] keys=devices.keySet().toArray(new String[0]);
         String[] names=new String[keys.length];
         for(int i=0;i<keys.length;i++) names[i]=String.valueOf(devices.get(keys[i]));
-        android.app.AlertDialog.Builder d=new android.app.AlertDialog.Builder(this).setTitle("Подключённые телефоны");
-        if(keys.length==0) d.setMessage("Подключённых телефонов пока нет.");
-        else d.setItems(names,(dialog,which)->new android.app.AlertDialog.Builder(this)
-            .setTitle(names[which]).setMessage("Отключить телефон?")
-            .setPositiveButton("Отключить",(a,b)->{link.revoke(keys[which]); showPhones(link);})
-            .setNegativeButton("Отмена",null).show());
-        d.setNegativeButton("Закрыть",null).show();
+        WptvDialog d=new WptvDialog(this,"Подключённые телефоны",keys.length==0?"Подключённых телефонов пока нет.":null);
+        for(int i=0;i<keys.length;i++){
+            final int index=i;
+            d.option(names[i],false,()->{
+                WptvDialog confirm=new WptvDialog(this,names[index],"Отключить телефон?");
+                confirm.button("Отмена",null);
+                confirm.button("Отключить",()->{link.revoke(keys[index]);showPhones(link);});
+                confirm.show();
+            });
+        }
+        d.button("Закрыть",null);d.show();
     }
     private final class Background extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);

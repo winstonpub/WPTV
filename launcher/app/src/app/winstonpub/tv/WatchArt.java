@@ -81,8 +81,9 @@ final class WatchArt {
     }
 
     /** The UI's scale (width / 1920): pictures already made at another size are made again. */
-    void setScale(float k) {
-        int width = Math.max(1, Math.round(W * k)), height = Math.max(1, Math.round(H * k));
+    void setScale(float k, boolean wide) {
+        int width = Math.max(1, Math.round((wide ? 512 : W) * k));
+        int height = Math.max(1, Math.round((wide ? 288 : H) * k));
         if (width == pw && height == ph) return;
         pw = width;
         ph = height;

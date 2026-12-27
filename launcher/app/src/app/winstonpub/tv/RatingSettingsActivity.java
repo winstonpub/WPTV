@@ -55,9 +55,7 @@ public final class RatingSettingsActivity extends SettingsPageActivity {
         t.setOnClickListener(v->action.run());layout.addView(t,menuParams());
     }
     private void choose(String name,String[] values,int at,java.util.function.IntConsumer setter){
-        new AlertDialog.Builder(this).setTitle(name).setSingleChoiceItems(values,at,(d,i)->{
-            setter.accept(i);d.dismiss();show(0);
-        }).show();
+        WptvDialog.choose(this,name,values,at,i->{setter.accept(i);show(0);});
     }
     private void show(int focus){
         layout.removeAllViews();

@@ -58,6 +58,18 @@ public class SettingsActivity extends Activity {
     static final String EXTRA_SETTINGS = "app.winstonpub.tv.SETTINGS";
 
     private SettingsView view;
+    private DisabledContent disabledPage;
+    void openDisabledContent() {
+        if(disabledPage!=null)return;
+        view.pause();
+        disabledPage=new DisabledContent(this);
+        setContentView(disabledPage.build());
+    }
+    private void closeDisabledContent() {
+        if(disabledPage==null)return;
+        disabledPage.close(); disabledPage=null;
+        setContentView(view); view.resume(); view.invalidate();
+    }
     private DreamView preview;   // "Screensaver": the screensaver right here, without changing the system setting
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -91,7 +103,7 @@ public class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (view == null) return;
-        view.resume();
+        if(disabledPage==null) view.resume();
         HomeApps.whenCvteArrives(cvteArrived);
         if(getIntent().getBooleanExtra("homeSettings",false)) {
             getIntent().removeExtra("homeSettings");
@@ -119,11 +131,19 @@ public class SettingsActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if(disabledPage!=null)disabledPage.close();
         if (view != null) { view.stopKeyPage(); view.destroyHomePreview(); }
         super.onDestroy();
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if(disabledPage!=null) {
+            if(event.getKeyCode()==KeyEvent.KEYCODE_BACK || event.getKeyCode()==KeyEvent.KEYCODE_ESCAPE) {
+                if(event.getAction()==KeyEvent.ACTION_UP)closeDisabledContent();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
         if (preview != null) {
             // Like the real screensaver: arrows, OK or Back close it (other keys go on to the system); with Watch from the
             // screensaver on, OK opens the title first.
@@ -172,7 +192,8 @@ public class SettingsActivity extends Activity {
         private final android.graphics.Path previewClip = new android.graphics.Path();
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, REMOTE_KEYS = 3, PICKER = 4, SHELF_EDIT = 5,
                 POWER = 6, TMDB_KEY = 7, PICKS = 8, PICK_FROM = 9, WATCH_APPS = 10,
-                HOME_HUB = 11, HOME_GROUPS = 12, SAVER_SETTINGS = 13, WEATHER_HUB = 14, WEATHER_SETTINGS = 15, CURRENCY_SETTINGS = 16, PANEL_SETTINGS = 17, SAVER_CONTENT = 18;
+                HOME_HUB = 11, HOME_GROUPS = 12, SAVER_SETTINGS = 13, WEATHER_HUB = 14, WEATHER_SETTINGS = 15, CURRENCY_SETTINGS = 16, PANEL_SETTINGS = 17, SAVER_CONTENT = 18,
+                LAUNCHER_SETTINGS = 19, TV_SETTINGS = 20;
         private int homeGroup;
         private DreamView saverPreview;
         private boolean saverPreviewRunning;
@@ -185,10 +206,15 @@ public class SettingsActivity extends Activity {
     private static final int[] ACCENT_FILL = Accent.FILL;
     private static final int[] ACCENT_EDGE = Accent.EDGE;
         private static final int[] ACCENT_GLOW = {0xFF6944A8, 0xFF8954D0, 0xFF6543AF, 0xFF328F79};
-        private static final int AMBER = 0xFFFFC266, INK = 0xFFDAFFF8;
+        private static final int AMBER = 0xFFFFC266, INK = 0xFFFFFFFF;
 
         private final SettingsActivity activity;
-        private final android.graphics.drawable.Drawable brandMark;
+        private final HomeDesign brand = new HomeDesign();
+        private android.graphics.LinearGradient rowFill, rowBorder;
+        private static final String[] MAIN_ICONS = {"home","apps","smart_button","hdmi","gamepad",
+                "tv_settings","live_tv","cast","bolt","keyboard","accessibility"};
+        private static final String[] GROUP_ICONS = {"sparkles","partly_cloudy_day","apps","play","gamepad","smart_button","apps"};
+        private static final String[] HUB_ICONS = {"home","bedtime"};
         private final Scene scene = new Scene();
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final Spring[] pop = new Spring[12];
@@ -330,7 +356,7 @@ public class SettingsActivity extends Activity {
         SettingsView(SettingsActivity a) {
             super(a);
             activity = a;
-            brandMark = a.getDrawable(R.drawable.wptv_launcher_icon);
+            brand.initBrand(a);
             setWillNotDraw(false);
             homePreview = new HomeView(a);
             homePreview.setFocusable(false);
@@ -383,13 +409,7 @@ public class SettingsActivity extends Activity {
         private String rowValueText(int row) {
             switch (screen) {
                 case MAIN: {
-                    if (row == 0) {
-                        String busyText = busyText();
-                        String value = busy() ? (busyText.isEmpty() ? Ui.tr("Starting…") : busyText)
-                                : freeActive() ? "WPTV" : Ui.tr("Original");
-                        return Ui.trf("Home Screen, {mode}", "mode", value);
-                    }
-                    return mainNames()[row];
+                    return row >= 0 && row < mainNames().length ? mainNames()[row] : "";
                 }
                 case HOME_CHOICE: {
                     String name = row == 0 ? "WPTV, " + (Capabilities.screensaver(getContext()) && !HomeMode.AMAZON
@@ -455,6 +475,13 @@ public class SettingsActivity extends Activity {
         }
 
         private RectF rowBox(int row) {
+            if (screen == MAIN) {
+                if (row < 0 || row >= mainNames().length) { focusBox.setEmpty(); return focusBox; }
+                int position=row;
+                float top=(LIST_TOP+20+position*(LIST_ROW_H+LIST_ROW_GAP))*k;
+                focusBox.set(LIST_X*k,top,LIST_R*k,top+LIST_ROW_H*k);
+                return focusBox;
+            }
             float top, height;
             if (screen == MAIN) {
                 top = MAIN_TOP + row * (ROW_H + MAIN_GAP);
@@ -560,7 +587,10 @@ public class SettingsActivity extends Activity {
             spinner.setStrokeCap(Paint.Cap.ROUND);
             spinner.setStrokeWidth(3.5f * k);
             white = new Paint(Paint.ANTI_ALIAS_FLAG);
-            white.setColor(0xFF174E52);
+            rowFill = new android.graphics.LinearGradient(LIST_X*k,0,LIST_R*k,0,
+                    SettingsWidgets.FOCUS,null,android.graphics.Shader.TileMode.CLAMP);
+            rowBorder = new android.graphics.LinearGradient(LIST_X*k,0,LIST_R*k,0,
+                    SettingsWidgets.EDGE,null,android.graphics.Shader.TileMode.CLAMP);
             focusEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
             focusEdge.setStyle(Paint.Style.STROKE);
             focusEdge.setStrokeWidth(2 * k);
@@ -623,7 +653,9 @@ public class SettingsActivity extends Activity {
             switch (screen) {
             case MAIN: return mainNames().length;
                 case HOME_CHOICE: return 2;
-                case HOME_HUB: return 3;
+                case HOME_HUB: return HUB.length;
+                case LAUNCHER_SETTINGS: return LAUNCHER_OPTIONS.length;
+                case TV_SETTINGS: return TV_OPTIONS.length;
                 case HOME_GROUPS: return GROUPS.length;
                 case SAVER_SETTINGS: return 4;
                 case WEATHER_HUB: return 2;
@@ -677,7 +709,8 @@ public class SettingsActivity extends Activity {
             if (homePreviewRunning || saverPreviewRunning) {
                 c.drawText(saverPreviewRunning ? "Предпросмотр заставки" : previewKind == 3 && screen == PICKER
                         ? BlurDemo.hasPhoto() ? "Предпросмотр размытия" : "Образец размытия фона" : Ui.tr("Home screen preview"), cx, 224 * k, previewCaption);
-                previewBorder.setColor(Accent.EDGE[Prefs.accent()]);
+                previewBorder.setShader(new android.graphics.LinearGradient(previewRect.left,0,previewRect.right,0,
+                        SettingsWidgets.EDGE,null,android.graphics.Shader.TileMode.CLAMP));
                 previewBorder.setStyle(Paint.Style.STROKE);
                 previewBorder.setStrokeWidth(3 * k);
                 c.drawRoundRect(previewRect, 18 * k, 18 * k, previewBorder);
@@ -687,8 +720,8 @@ public class SettingsActivity extends Activity {
                     c.drawText(KinoriumPicks.status(getContext()), cx, 816*k, caption);
                 }
                 if (screen == HOME_GROUPS || screen == HOME_HUB || screen == SAVER_SETTINGS) {
-                    String[] captions = screen == HOME_GROUPS ? new String[]{"Тема, цвет акцента, размытие и фотографии","Погода и прогноз","Видимость виджетов","Подборки и продолжение просмотра","Пульт, приложения, входы и звуки","Резервная копия и обновления"}
-                        : screen == HOME_HUB ? new String[]{"WPTV или заводской экран","Оформление, виджеты и приложения","Фотографии и режим показа"}
+                    String[] captions = screen == HOME_GROUPS ? new String[]{"Цвет акцента, стиль блоков, размытие и фотографии","Погода и прогноз","Видимость виджетов","Подборки и продолжение просмотра","Пульт, приложения, входы и звуки","Кнопки вверху экрана","Приложения на панели избранного"}
+                        : screen == HOME_HUB ? new String[]{"Оформление, виджеты и приложения","Фон, время запуска и оформление заставки"}
                         : new String[]{"Посмотреть выбранную заставку","Время бездействия на главном экране","Выбрать приложение заставки","Настроить заставку WPTV"};
                     Paint caption = Ui.text(Ui.medium, 26*k, 0xCCFFFFFF);
                     caption.setTextAlign(Paint.Align.CENTER);
@@ -697,15 +730,12 @@ public class SettingsActivity extends Activity {
             } else if (screen == REMOTE_KEYS) {
                 drawRemoteIllustration(c, cx);
             } else {
-                android.graphics.drawable.Drawable mark = brandMark;
-                if (mark != null) {
-                    int half = Math.round(78*k);
-                    mark.setBounds(Math.round(cx)-half, Math.round(400*k)-half, Math.round(cx)+half, Math.round(400*k)+half);
-                    mark.draw(c);
-                }
-                c.drawText("WPTV", cx, 612 * k, title);
-                c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, 660 * k, subtitle);
-                c.drawText(versionName(getContext()), cx, 704 * k, version);
+                brand.brand(c,k,500,425,448);
+                title.setTextSize(68*k);
+                c.drawText("WPTV",cx,642*k,title);
+                title.setTextSize(50*k);
+                c.drawText(Ui.tr("Your TV's home screen and screensaver"),cx,699*k,subtitle);
+                c.drawText(versionName(getContext()),cx,748*k,version);
             }
 
             if (screen == MAIN) drawMain(c, seconds); else if (screen == HOME_CHOICE) drawChoice(c); else if (screen == PICKER) drawPicker(c); else if (screen == SHELF_EDIT) drawShelfEditor(c);
@@ -781,7 +811,7 @@ public class SettingsActivity extends Activity {
             }
         }
         private int previewPage() {
-            if (screen == HOME_HUB && focus == 2) return SAVER_SETTINGS;
+            if (screen == HOME_HUB && focus == 1) return SAVER_SETTINGS;
             int page = screen == PICKER && pickFor == OPTION ? parentPage : screen;
             return page == SAVER_CONTENT ? SAVER_SETTINGS : page;
         }
@@ -862,9 +892,33 @@ public class SettingsActivity extends Activity {
         @Override public boolean dispatchTouchEvent(MotionEvent event) { return onTouchEvent(event); }
 
         private String[] mainNames() {
-            return new String[]{"Главный экран","Избранные приложения","Верхние кнопки","Входы телевизора","Кнопки пульта","Настройки Android TV","IPTV-плейлисты","Компаньон","Проверка скорости","Клавиатура WPTV","Разрешения WPTV"};
+            return new String[]{"Лаунчер","Главный экран","Кнопки пульта","Настройки телевизора","IPTV-плейлисты","Проверка скорости"};
         }
         private void drawMain(Canvas c, float seconds) {
+            Paint heading=Ui.text(Ui.displaySemibold,34*k,0xffffffff);
+            c.drawText("Настройки",(LIST_X+30)*k,(LIST_TOP-24)*k,heading);
+            String[] icons={"settings","home","gamepad","tv_settings","live_tv","bolt","sync","",""};
+            String[] labels=mainNames();
+            for (int position=0;position<labels.length;position++) {
+                int i=position;
+                rowRect.set(rowBox(i));
+                float f=drawRowBackground(c,i);
+                rowLabel.setColor(blend(0xf2ffffff,INK,f));
+                float base=rowRect.centerY()+Ui.halfCap(rowLabel);
+                if (!icons[i].isEmpty()) drawSettingIcon(c,icons[i],f,false);
+                else {
+                    Paint arrow=Ui.text(Ui.medium,30*k,blend(0xff83dbff,0xffffffff,f));
+                    arrow.setTextAlign(Paint.Align.CENTER);
+                    c.drawText(i==7 ? "↑" : "↓",rowRect.left+45*k,rowRect.centerY()+Ui.halfCap(arrow),arrow);
+                }
+                c.drawText(labels[i],rowRect.left+89*k,base,rowLabel);
+                float cw=Symbols.width(getContext(),"chevron_right",22*k);
+                Symbols.draw(getContext(),c,"chevron_right",rowRect.right-30*k-cw/2,rowRect.centerY(),22*k,blend(0x66ffffff,0x99dafff8,f));
+            }
+            Paint hint=Ui.text(Ui.regular,23*k,0x99ffffff);
+            c.drawText("OK — выбрать     Назад — вернуться",(LIST_X+30)*k,(LIST_TOP+20+labels.length*(LIST_ROW_H+LIST_ROW_GAP)+26)*k,hint);
+        }
+        private void drawMainLegacy(Canvas c, float seconds) {
             boolean working = busy();
             String busyText = busyText();
             String mode = freeActive() ? "WPTV" : Ui.tr("Original");
@@ -880,7 +934,8 @@ public class SettingsActivity extends Activity {
                 int ink = off ? blend(0x73FFFFFF, 0x73DAFFF8, f) : blend(0xF2FFFFFF, INK, f);
                 rowLabel.setColor(ink);
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                c.drawText(labels[i], rowRect.left + 30 * k, base, rowLabel);
+                drawSettingIcon(c, MAIN_ICONS[i], f, off);
+                c.drawText(labels[i], rowRect.left + 89 * k, base, rowLabel);
                 float right = rowRect.right - 30 * k;
                 if (off) {
                     rowValue.setColor(blend(0x59FFFFFF, 0x59DAFFF8, f));
@@ -952,26 +1007,76 @@ public class SettingsActivity extends Activity {
             return y + (Recs.watchmodeKey().isEmpty() ? 78 : 108) * k;
         }
 
-        /** List row: no background; focused, white with a shadow (the Apple TV focus). Returns how focused it is. */
+        private String safeIcon(String[] icons,int index) {
+            return index>=0 && index<icons.length ? icons[index] : "settings";
+        }
+        private String settingsIcon(int index) {
+            if (screen==LAUNCHER_SETTINGS) return new String[]{"home","apps","settings","keyboard","cast","sync","upload","download"}[index];
+            if (screen==TV_SETTINGS) return index==0 ? "tv_settings" : "hdmi";
+            if (screen==HOME_HUB) return safeIcon(HUB_ICONS,index);
+            if (screen==HOME_GROUPS) return safeIcon(GROUP_ICONS,index);
+            if (screen==HOME_SETTINGS) {
+                int row=full(index);
+                if (row==HOME_LAYOUT) return "home";
+                if (row==2) return "lightbulb";
+                if (row==DARK_FROM_ROW) return "sunny";
+                if (row==DARK_UNTIL_ROW) return "apps";
+                if (row==BLUR_ROW) return "foggy";
+                if (row==PHOTOS_ROW) return "sunset";
+                if (row==SOUNDS_ROW) return "speaker";
+                if (row==BLUETOOTH_ROW) return "bluetooth";
+                if (row==RECENTS_ROW) return "recents";
+                if (row==STATUS_ICONS_ROW) return "wifi";
+                if (row==LIVE_BUTTON_ROW) return "live_tv";
+                if (row==POWER_ON_ROW) return "bolt";
+                if (row==COIN_ROWS+8) return "sync";
+                if (row==COIN_ROWS+12) return "keystone";
+                return safeIcon(GROUP_ICONS,homeGroup);
+            }
+            if (screen==SAVER_SETTINGS || screen==SAVER_CONTENT || screen==POWER) return "bedtime";
+            if (screen==REMOTE_KEYS) return "gamepad";
+            if (screen==PICKS) return "play";
+            if (screen==PANEL_SETTINGS) return "apps";
+            return "cloud";
+        }
+
+        private void drawSettingIcon(Canvas c,String name,float f,boolean disabled) {
+            float x=rowRect.left+45*k, y=rowRect.centerY();
+            int color=disabled ? 0x669fb3ca : blend(0xff83dbff,0xffffffff,f);
+            if ("keyboard".equals(name)) {
+                white.setColor(color);
+                white.setStyle(Paint.Style.STROKE);
+                white.setStrokeWidth(2.5f*k);
+                c.drawRoundRect(x-18*k,y-12*k,x+18*k,y+12*k,4*k,4*k,white);
+                white.setStyle(Paint.Style.FILL);
+                for(int line=0;line<2;line++)
+                    for(int j=-2;j<=2;j++) c.drawCircle(x+j*6*k,y+(line*5-6)*k,1.5f*k,white);
+                c.drawLine(x-8*k,y+6*k,x+8*k,y+6*k,white);
+            } else Symbols.draw(getContext(),c,name,x,y,29*k,color);
+        }
+
         private float drawRowBackground(Canvas c, int i) {
             float f = Ui.clamp(pop[i].value);
-            if (f > 0.01f) {
-                float s = 1 + 0.02f * f;
-                float cx = rowRect.centerX(), cy = rowRect.centerY();
-                tmp.set(cx - rowRect.width() * s / 2, cy - rowRect.height() * s / 2, cx + rowRect.width() * s / 2, cy + rowRect.height() * s / 2);
-                float r = 18 * k * s;
-                tmp.offset(0, 10 * k * f);
-                int accent = Prefs.accent();
-                shadow.setColor(Ui.alpha(Accent.glow(accent), 0.65f * f));
-                c.drawRoundRect(tmp, r, r, shadow);
-                tmp.offset(0, -10 * k * f);
-                white.setColor(ACCENT_FILL[accent]);
-                white.setAlpha(Math.round(255 * f));
-                c.drawRoundRect(tmp, r, r, white);
-                focusEdge.setColor(Ui.alpha(ACCENT_EDGE[accent], f));
-                c.drawRoundRect(tmp, r, r, focusEdge);
-                rowRect.set(tmp);
+            tmp.set(rowRect);
+            tmp.inset(-8*k*f,-1*k*f);
+            float r=17*k;
+            white.setColor(0x4d354369);
+            c.drawRoundRect(tmp,r,r,white);
+            if (f>0.01f) {
+                shadow.setColor(Ui.alpha(0xff7050e8,0.42f*f));
+                c.drawRoundRect(tmp,r,r,shadow);
+                white.setShader(rowFill);
+                white.setAlpha(Math.round(255*f));
+                c.drawRoundRect(tmp,r,r,white);
+                white.setShader(null);
+                white.setAlpha(255);
             }
+            focusEdge.setShader(rowBorder);
+            focusEdge.setAlpha(Math.round(24+231*f));
+            focusEdge.setStrokeWidth((1+2*f)*k);
+            c.drawRoundRect(tmp,r,r,focusEdge);
+            focusEdge.setShader(null);
+            rowRect.set(tmp);
             return f;
         }
 
@@ -1150,6 +1255,10 @@ public class SettingsActivity extends Activity {
         private int rowAt(float x, float y) {
             x -= burnX;   // the rows are drawn that far from their resting places (BurnIn)
             y -= burnY;
+            if (screen == MAIN) {
+                for (int i=0;i<mainNames().length;i++) if (rowBox(i).contains(x,y)) return i;
+                return -1;
+            }
             if (x < LIST_X * k || x > LIST_R * k) return -1;
             for (int i = 0; i < rowCount(); i++) {
                 RectF r = rowBox(i);
@@ -1226,10 +1335,14 @@ public class SettingsActivity extends Activity {
                                 page(HOME_SETTINGS, Math.max(0, shownRow(DARK_UNTIL_ROW)));
                             } else if (screen == HOME_SETTINGS) {
                                 page(HOME_GROUPS, homeGroup);
+                            } else if (screen == LAUNCHER_SETTINGS || screen == TV_SETTINGS) {
+                                page(MAIN, screen == LAUNCHER_SETTINGS ? 0 : 3);
                             } else if (screen == SAVER_CONTENT) {
                                 page(SAVER_SETTINGS, 3);
-                            } else if (screen == HOME_GROUPS || screen == SAVER_SETTINGS || screen == HOME_CHOICE) {
-                                page(HOME_HUB, screen == HOME_GROUPS ? 1 : screen == SAVER_SETTINGS ? 2 : 0);
+                            } else if (screen == HOME_CHOICE) {
+                                page(LAUNCHER_SETTINGS, 0);
+                            } else if (screen == HOME_GROUPS || screen == SAVER_SETTINGS) {
+                                page(HOME_HUB, screen == SAVER_SETTINGS ? 1 : 0);
                             } else if (screen == PICKER && pickFor == PICK_ALBUM) {
                                 openPhotoSources();
                             } else if (screen == PICKER && pickFor == PICK_PHOTOS) {
@@ -1255,10 +1368,14 @@ public class SettingsActivity extends Activity {
                                 screen = PICKS;
                             } else if (screen == WATCH_APPS) {
                                 showSettingsRow(shownRow(WATCH_ROW));
+                            } else if (screen == SHELF_EDIT && editingInputs) {
+                                page(TV_SETTINGS,1);
+                            } else if (screen == SHELF_EDIT && (homeGroup==5 || homeGroup==6)) {
+                                page(HOME_GROUPS,homeGroup);
                             } else {
                                 focus = screen == SHELF_EDIT
                                         ? (editingTop ? 2 : editingInputs ? 3 : 1)
-                                        : screen == REMOTE_KEYS ? 4 : screen == POWER ? 5 : 0;
+                                        : screen == REMOTE_KEYS ? 2 : screen == HOME_HUB ? 1 : 0;
                                 screen = MAIN;
                             }
                         }
@@ -1312,21 +1429,25 @@ public class SettingsActivity extends Activity {
         // Keep the full row numbers used by the settings handlers, and omit fixed settings from the list.
         private static boolean visibleFull(int row) {
             int last = COIN_ROWS + 8;
-            return row != 0 && row != 1 && row != CLOCK_ROW && row != TOP_ROW && row != COIN_ROWS + 3
+            return row != 0 && row != 1 && row != 2 && row != CLOCK_ROW && row != TOP_ROW && row != COIN_ROWS + 3
                     && row != last - 2 && row != last - 1
                     ;
         }
         // Logical order of the home settings. Row IDs remain stable for the handlers.
         private static int[] orderedRows() {
-            return new int[] {2, COIN_ROWS + 9, COIN_ROWS + 12, DARK_FROM_ROW, DARK_UNTIL_ROW, BLUR_ROW, PHOTOS_ROW,
+            return new int[] {HOME_LAYOUT, COIN_ROWS + 9, COIN_ROWS + 12, COIN_ROWS + 10, DARK_FROM_ROW, DARK_UNTIL_ROW, BLUR_ROW, PHOTOS_ROW,
                     WEATHER_ROW, CITY_ROW, FORECAST_ROW, QUOTES_ROW, COIN_ROWS, COIN_ROWS + 1, COIN_ROWS + 2,
                     PICKS_ROW, WATCH_ROW, SAVER_ROW, PLAYING_ROW,
                     ANDROID_APPS_ROW, FOLDERS_ROW, RECENTS_ROW, STATUS_ICONS_ROW, BLUETOOTH_ROW,
                     POWER_ON_ROW, LIVE_BUTTON_ROW, BURN_IN_ROW, SOUNDS_ROW, HOME_ROW,
                     COIN_ROWS + 4, COIN_ROWS + 5, COIN_ROWS + 8};
         }
-        private static final String[] GROUPS = {"Оформление", "Погода", "Виджеты", "Контент", "Приложения и управление", "Система"};
-        private static final String[] HUB = {"Выбор главного экрана", "Настройки главного экрана", "Настройки заставки", "Стиль рабочего стола"};
+        private static final String[] GROUPS = {"Оформление", "Погода", "Виджеты", "Контент", "Приложения и управление",
+                "Верхние кнопки", "Избранные приложения"};
+        private static final String[] HUB = {"Настройки главного экрана", "Настройки заставки"};
+        private static final String[] LAUNCHER_OPTIONS = {"Выбор главного экрана","Отключённый контент","Разрешения WPTV","Клавиатура WPTV",
+                "Компаньон","Проверить обновления","Экспорт настроек","Импорт настроек"};
+        private static final String[] TV_OPTIONS = {"Настройки Android TV","Входы телевизора"};
 
         private static final String[] HOME_BACKGROUNDS = {"Обои Wallhaven","Слайд-шоу","Своя фотография"};
         private static final int[] HOME_BG_MODES = {3,0,2};
@@ -1355,8 +1476,10 @@ public class SettingsActivity extends Activity {
             invalidate();
         }
         private static final String[] WIDTH_STYLES = {"По размеру приложений","Во всю ширину"};
-        private static final String[] PANEL_STYLES = {"Жидкое стекло", "Матовое стекло", "Сплошная", "Градиент", "Акцентная рамка", "Прозрачная", "Двойная рамка"};
-        private static final String[] SELECTION_STYLES = {"Увеличение","Свечение","Яркий контур","Двойной контур"};
+        private static final int HOME_LAYOUT = COIN_ROWS + 13;
+        private static final String[] HOME_LAYOUTS = {"Исходный", "Cinema"};
+        private static final String[] PANEL_STYLES = {"Жидкое стекло", "Матовое стекло", "Сплошная", "Акцентная рамка", "Двойная рамка"};
+        private static final String[] SELECTION_STYLES = {"Увеличение","Свечение","Яркий контур","Двойной контур","Линия"};
         private static final String[] RATING_SOURCES = {"Не показывать","Кинопоиск","Кинориум"};
         private static final int[] RATING_IDS = {0,1,4};
         private static int styleIndex(int[] ids, int value) {
@@ -1367,11 +1490,11 @@ public class SettingsActivity extends Activity {
         private static final String[] COLORS = {"Бирюзовый", "Фиолетовый", "Тёмно-фиолетовый", "Морская волна", "Синий", "Небесный", "Малиновый", "Розовый", "Янтарный", "Коралловый", "Индиго", "Оливковый"};
         private static final String[] INTERVALS = {"30 секунд", "1 минута", "2 минуты", "5 минут", "10 минут", "30 минут"};
         private List<Integer> orderedVisible() {
-            int[][] groups = {{2,DARK_FROM_ROW,COIN_ROWS+9,COIN_ROWS+12,DARK_UNTIL_ROW,BLUR_ROW,PHOTOS_ROW},
+            int[][] groups = {{COIN_ROWS+9,COIN_ROWS+12,COIN_ROWS+10,DARK_FROM_ROW,BLUR_ROW,DARK_UNTIL_ROW,PHOTOS_ROW},
                 {CITY_ROW,FORECAST_ROW},
                 {},
                     {PICKS_ROW,COIN_ROWS+11,WATCH_ROW,HOME_ROW},
-                {ANDROID_APPS_ROW,FOLDERS_ROW,RECENTS_ROW,STATUS_ICONS_ROW,BLUETOOTH_ROW,POWER_ON_ROW,LIVE_BUTTON_ROW,BURN_IN_ROW,SOUNDS_ROW},
+                {ANDROID_APPS_ROW,RECENTS_ROW,STATUS_ICONS_ROW,BLUETOOTH_ROW,POWER_ON_ROW,LIVE_BUTTON_ROW,BURN_IN_ROW,SOUNDS_ROW},
                 {COIN_ROWS+4,COIN_ROWS+5,COIN_ROWS+8}};
             List<Integer> rows = new ArrayList<>();
             for (int id : groups[Math.max(0,Math.min(groups.length-1,homeGroup))]) if (id >= 0 && visibleFull(id)) rows.add(id);
@@ -1383,7 +1506,7 @@ public class SettingsActivity extends Activity {
         }
         private int shownRow(int full) { return orderedVisible().indexOf(full); }
         private String[] shown(String[] all) {
-            String[] byId = new String[COIN_ROWS + 13];
+            String[] byId = new String[HOME_LAYOUT + 1];
             for (int i = 0; i < all.length; i++) {
                 int row = i;
                 if (row < byId.length) byId[row] = all[i];
@@ -1393,7 +1516,7 @@ public class SettingsActivity extends Activity {
             return out.toArray(new String[0]);
         }
         private static String settingGroup(int row) {
-            if (row == 2 || row == COIN_ROWS + 9 || row == COIN_ROWS + 12 || row == BLUR_ROW || row == COIN_ROWS + 3 || row == PHOTOS_ROW
+            if (row == HOME_LAYOUT || row == 2 || row == COIN_ROWS + 9 || row == COIN_ROWS + 12 || row == BLUR_ROW || row == COIN_ROWS + 3 || row == PHOTOS_ROW
                     || row == DARK_FROM_ROW || row == DARK_UNTIL_ROW) return Ui.tr("Appearance");
             if (row == WEATHER_ROW || row == CITY_ROW || row == FORECAST_ROW) return Ui.tr("Weather");
             if (row == TOP_ROW || row == PICKS_ROW || row == WATCH_ROW || row == SAVER_ROW || row == PLAYING_ROW) return Ui.tr("Home content");
@@ -1416,8 +1539,8 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("Language"));
             l.add(Ui.tr("Temperature"));
             l.add(Ui.tr("Theme"));
-            l.add("Интенсивность темы");
-            l.add("Панель избранного");
+            l.add("Затемнение фона");
+            l.add("Ширина панели избранного");
             l.add(Ui.tr("Background blur"));
             l.add(Ui.tr("Clock"));
             l.add("Фон главного экрана");
@@ -1450,6 +1573,7 @@ public class SettingsActivity extends Activity {
             l.add("Стиль выделения");
             l.add("Источник рейтинга");
             l.add("Стили блоков");
+            l.add("Вид главного экрана");
             return l.toArray(new String[0]);
         }
 
@@ -1493,30 +1617,21 @@ public class SettingsActivity extends Activity {
             field.setHint("ID профиля");
             field.setText(Prefs.kinoriumNick());
             String current = Prefs.kinoriumNick().isEmpty() ? "" : "\n\n" + KinoriumPicks.status(getContext());
-            new AlertDialog.Builder(activity)
-                    .setTitle("Кинориум")
-                    .setMessage("Введите числовой ID профиля Кинориума. WPTV загрузит открытые списки и достижения." + current)
-                    .setView(field)
-                    .setPositiveButton("Подключить", (dialog, which) -> {
-                        String nick = field.getText().toString().trim();
-                        if (!nick.matches("[1-9][0-9]{0,17}")) {
-                            Toast.makeText(getContext(), "Введите числовой ID профиля", Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                        Prefs.setKinoriumNick(nick);
-                        Recs.get(getContext()).retryKinorium();
-                        invalidate();
-                    })
-                    .setNeutralButton("Отключить", (dialog, which) -> {
-                        Prefs.setKinoriumNick("");
-                        Recs.get(getContext()).refreshIfStale();
-                        invalidate();
-                    })
-                    .setNegativeButton(Prefs.kinoriumNick().isEmpty() ? "Отмена" : "Проверка сайта", (dialog,which)->{
-                        if(!Prefs.kinoriumNick().isEmpty())
-                            activity.startActivity(new Intent(activity,KinoriumBrowserActivity.class));
-                    })
-                    .show();
+            WptvDialog d=new WptvDialog(activity,"Кинориум",
+                    "Введите числовой ID профиля Кинориума. WPTV загрузит открытые списки и достижения."+current);
+            d.input(field);
+            d.button("Подключить",()->{
+                String nick=field.getText().toString().trim();
+                if(!nick.matches("[1-9][0-9]{0,17}")) {
+                    Toast.makeText(getContext(),"Введите числовой ID профиля",Toast.LENGTH_LONG).show();return;
+                }
+                Prefs.setKinoriumNick(nick);Recs.get(getContext()).retryKinorium();invalidate();
+            });
+            if(!Prefs.kinoriumNick().isEmpty()) {
+                d.button("Проверка сайта",()->activity.startActivity(new Intent(activity,KinoriumBrowserActivity.class)));
+                d.button("Отключить",()->{Prefs.setKinoriumNick("");Recs.get(getContext()).refreshIfStale();invalidate();});
+            } else d.button("Отмена",null);
+            d.show();
         }
 
         /** The Trakt row on the Picks screen (the last one), only with a Trakt API app in config.properties; else -1. */
@@ -1563,7 +1678,7 @@ public class SettingsActivity extends Activity {
             v[2] = theme.equals("light") ? Ui.tr("Light") : theme.equals("dark") ? Ui.tr("Dark")
                     : Ui.tr("Automatic");
             v[DARK_FROM_ROW] = Prefs.intensity() + "%";
-            v[DARK_UNTIL_ROW] = "›";
+            v[DARK_UNTIL_ROW] = Prefs.panelFullWidth()?"Во всю ширину":"По размеру приложений";
             int blur = Prefs.blur();
             v[BLUR_ROW] = BLURS[blur];
             int photos = Photos.files(getContext()).size();
@@ -1633,9 +1748,10 @@ public class SettingsActivity extends Activity {
          */
         private String need(int i) {
             switch (screen) {
-                case MAIN:
-                    return i == 3 ? Capabilities.NEED_INPUTS : null;
-                case HOME_HUB: return i == 0 ? Capabilities.NEED_SWITCH : null;
+                case MAIN: return null;
+                case LAUNCHER_SETTINGS: return i == 0 ? Capabilities.NEED_SWITCH : null;
+                case TV_SETTINGS: return i == 1 ? Capabilities.NEED_INPUTS : null;
+                case HOME_HUB: return null;
                 case SAVER_SETTINGS: return null;
                 case HOME_SETTINGS:
                     return full(pickScroll + i) == PLAYING_ROW ? Capabilities.NEED_LISTENER
@@ -1858,6 +1974,8 @@ public class SettingsActivity extends Activity {
         }
 
         private String[] listLabels() {
+            if (screen == LAUNCHER_SETTINGS) return LAUNCHER_OPTIONS;
+            if (screen == TV_SETTINGS) return TV_OPTIONS;
             if (screen == HOME_HUB) return HUB;
             if (screen == HOME_GROUPS) return GROUPS;
             if (screen == PANEL_SETTINGS) return new String[]{"Стиль выделения", "Ширина панели"};
@@ -1874,8 +1992,10 @@ public class SettingsActivity extends Activity {
         }
 
         private String[] listValues() {
-            if (screen == HOME_HUB) return new String[]{freeActive() ? "WPTV" : Ui.tr("Original"),"›","›"};
-            if (screen == HOME_GROUPS) return new String[]{"›","›","›","›","›","›"};
+            if (screen == LAUNCHER_SETTINGS) return new String[]{freeActive() ? "WPTV" : Ui.tr("Original"),"›","›","›","›","›","›","›"};
+            if (screen == TV_SETTINGS) return new String[]{"›","›"};
+            if (screen == HOME_HUB) return new String[]{"›","›"};
+            if (screen == HOME_GROUPS) return new String[]{"›","›","›","›","›","›","›"};
             if (screen == PANEL_SETTINGS) return new String[]{
                     SELECTION_STYLES[styleIndex(Prefs.SELECTION_IDS, Prefs.selectionStyle())], Prefs.panelFullWidth()?"Во всю ширину":"По размеру приложений"};
             if (screen == SAVER_CONTENT) return new String[]{saverBackgroundLabel(),INTERVALS[intervalIndex()],
@@ -3012,7 +3132,7 @@ public class SettingsActivity extends Activity {
             if (row == COIN_ROWS+11) {
                 activity.startActivity(new Intent(activity,RatingSettingsActivity.class)); return true;
             }
-            if (row == DARK_UNTIL_ROW) { page(PANEL_SETTINGS, 0); return true; }
+            if (row == DARK_UNTIL_ROW) return options(WIDTH_STYLES,Prefs.panelFullWidth()?1:0,i->Prefs.setPanelFullWidth(i==1));
             if (row == DARK_FROM_ROW) return options(new String[]{"0%","25%","50%","75%","100%"}, Math.round(Prefs.intensity()/25f),i->Prefs.setIntensity(i*25));
             if (row == BLUR_ROW) return options(BLURS,Prefs.blur(),Prefs::setBlur);
             if (row == 2) return options(new String[]{"Автоматически","Светлая","Тёмная"},
@@ -3146,7 +3266,8 @@ public class SettingsActivity extends Activity {
             String[] labels = listLabels();
             String[] values = listValues();
             Paint heading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
-            String headingText = keys ? Ui.tr("Remote Buttons") : screen == POWER ? Ui.tr("Sleep Timer")
+            String headingText = screen == LAUNCHER_SETTINGS ? "Лаунчер" : screen == TV_SETTINGS ? "Настройки телевизора"
+                    : keys ? Ui.tr("Remote Buttons") : screen == POWER ? Ui.tr("Sleep Timer")
                     : screen == PICKS ? Ui.tr("Picks") : screen == HOME_HUB ? "Главный экран" : screen == SAVER_CONTENT ? "Настройки заставки в WPTV" : screen == PANEL_SETTINGS ? "Панель избранного" : screen == HOME_GROUPS ? "Настройки главного экрана" : screen == SAVER_SETTINGS ? "Настройки заставки"
                     : screen == WEATHER_HUB ? "Погода" : screen == WEATHER_SETTINGS ? "Погода" : screen == CURRENCY_SETTINGS ? "Погода" : GROUPS[homeGroup];
             c.drawText(headingText, LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
@@ -3164,7 +3285,16 @@ public class SettingsActivity extends Activity {
                 rowValue.setColor(blend(locked ? 0x59FFFFFF : 0xB3FFFFFF, locked ? 0x59DAFFF8 : 0xB3DAFFF8, f));
                 if (locked || watchOff) rowLabel.setColor(blend(0x73FFFFFF, 0x73DAFFF8, f));
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                c.drawText(labels[from + i], rowRect.left + 30 * k, base, rowLabel);
+                drawSettingIcon(c,settingsIcon(from+i),f,locked || watchOff);
+                float start=rowRect.left+89*k;
+                float labelWidth=rowRect.right-start-40*k;
+                if (!values[from+i].isEmpty()) labelWidth-=135*k;
+                float originalSize=rowLabel.getTextSize();
+                float measured=rowLabel.measureText(labels[from+i]);
+                if (measured>labelWidth) rowLabel.setTextSize(originalSize*labelWidth/measured);
+                c.drawText(labels[from+i],start,base,rowLabel);
+                float labelEnd=start+rowLabel.measureText(labels[from+i]);
+                rowLabel.setTextSize(originalSize);
                 float right = rowRect.right - 30 * k;
                 if (screen == HOME_SETTINGS && !locked && full(from + i) == WATCH_ROW) {
                     float cw = Symbols.width(getContext(), "chevron_right", 22 * k);
@@ -3173,7 +3303,7 @@ public class SettingsActivity extends Activity {
                     right -= cw + 16 * k;
                 }
                 // A long value (an update that failed, a city) stops short of its label.
-                float room = right - rowRect.left - 70 * k - rowLabel.measureText(labels[from + i]);
+                float room = Math.max(0,right-labelEnd-20*k);
                 c.drawText(TextUtils.ellipsize(values[from + i], rowValueFit, room, TextUtils.TruncateAt.END).toString(),
                         right, base, rowValue);
             }
@@ -3316,18 +3446,55 @@ public class SettingsActivity extends Activity {
         private void activate() {
             Context c = getContext();
             if (tellWhy()) return;
+            if (screen == MAIN) {
+                switch (focus) {
+                    case 0: page(LAUNCHER_SETTINGS,0); break;
+                    case 1: page(HOME_HUB,0); break;
+                    case 2: activity.startActivity(new Intent(activity,ButtonMapperActivity.class)); break;
+                    case 3: page(TV_SETTINGS,0); break;
+                    case 4: activity.startActivity(new Intent(activity,IptvPlaylistsActivity.class)); break;
+                    case 5: activity.startActivity(new Intent(activity,SpeedTestActivity.class)); break;
+                    case 6: updateNow(); break;
+                    case 7: exportSettings(); break;
+                    case 8: askImport(); break;
+                }
+                invalidate();
+                return;
+            }
+            if (screen == LAUNCHER_SETTINGS) {
+                switch (focus) {
+                    case 0:
+                        if (!busy()) {
+                            homeTaken=freeActive() && HomeMode.homeIsTheirs(c);
+                            page(HOME_CHOICE,freeActive()?0:1);
+                        }
+                        break;
+                    case 1: activity.openDisabledContent(); break;
+                    case 2: activity.startActivity(new Intent(activity,PermissionsActivity.class)); break;
+                    case 3: activity.startActivity(new Intent(activity,KeyboardSettingsActivity.class)); break;
+                    case 4: activity.startActivity(new Intent(activity,CompanionReceiverActivity.class)); break;
+                    case 5: updateNow(); break;
+                    case 6: exportSettings(); break;
+                    case 7: askImport(); break;
+                }
+                invalidate();
+                return;
+            }
+            if (screen == TV_SETTINGS) {
+                if (focus==0) HomeApps.open(activity,HomeApps.tvSettings(),null);
+                else openInputsEditor();
+                return;
+            }
             if (screen == HOME_HUB) {
-                if (focus == 0) {
-                    if (busy()) return;
-                    homeTaken = freeActive() && HomeMode.homeIsTheirs(c);
-                    page(HOME_CHOICE, freeActive() ? 0 : 1);
-                } else page(focus == 1 ? HOME_GROUPS : SAVER_SETTINGS, 0);
+                page(focus == 0 ? HOME_GROUPS : SAVER_SETTINGS, 0);
                 return;
             }
             if (screen == HOME_GROUPS) {
                 homeGroup = focus;
                 if(homeGroup==1){page(WEATHER_SETTINGS,0);return;}
                 if(homeGroup==2){activity.startActivity(new android.content.Intent(activity,WidgetSettingsActivity.class));return;}
+                if(homeGroup==5){openShelfEditor(true);return;}
+                if(homeGroup==6){openShelfEditor(false);return;}
                 page(HOME_SETTINGS,0);
                 if (homeGroup == 3) { watchApps = null; scanWatchApps(); }
                 return;

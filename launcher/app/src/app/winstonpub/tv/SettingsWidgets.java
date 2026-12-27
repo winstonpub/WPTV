@@ -12,6 +12,9 @@ import android.graphics.drawable.StateListDrawable;
 import android.view.View;
 
 final class SettingsWidgets {
+    static final int[] FOCUS = {0xff096284,0xff293c99,0xff632ca1};
+    static final int[] EDGE = {0xff41ebff,0xff929cff,0xffe379ff};
+    static final int[] REST = {0x641d2a49,0x60292448};
     static int dp(Context c,int n) { return Math.round(n*c.getResources().getDisplayMetrics().density); }
     static Drawable background() {
         return new Drawable() {
@@ -22,19 +25,18 @@ final class SettingsWidgets {
         };
     }
     static GradientDrawable card(Context c,boolean focused) {
-        int a=Prefs.accent();
         GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                focused?new int[]{Accent.FILL[a],0xff20313d}:new int[]{0xff263844,0xff19242f});
+                focused ? FOCUS : REST);
         g.setCornerRadius(dp(c,14));
-        g.setStroke(dp(c,2),focused?Accent.EDGE[a]:0x224d6470);
+        g.setStroke(dp(c,2),focused ? 0xff90baff : 0x304d749f);
         return g;
     }
 
     static GradientDrawable menuRow(Context c,boolean focused) {
-        GradientDrawable background=new GradientDrawable();
-        float k=c.getResources().getDisplayMetrics().widthPixels/1920f; background.setColor(focused?Accent.FILL[Prefs.accent()]:Color.TRANSPARENT);
+        GradientDrawable background=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,focused ? FOCUS : REST);
+        float k=c.getResources().getDisplayMetrics().widthPixels/1920f;
         background.setCornerRadius(18*k);
-        if (focused) background.setStroke(Math.max(1,Math.round(2*k)),Accent.EDGE[Prefs.accent()]);
+        background.setStroke(Math.max(1,Math.round(2*k)),focused ? 0xff90caff : 0x24afcaff);
         return background;
     }
 
